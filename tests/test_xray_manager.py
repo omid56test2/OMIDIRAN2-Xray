@@ -53,6 +53,9 @@ class XrayManagerTests(unittest.TestCase):
             config["routing"]["rules"][0]["outboundTag"],
             "direct",
         )
+        # Production config intentionally keeps Xray's private-IP firewall;
+        # only the CI smoke fixture adds a loopback-only allow exception.
+        self.assertNotIn("firewall", config["outbounds"][0].get("settings", {}))
 
     def test_startup_config_contains_only_eligible_users(self):
         links = {
