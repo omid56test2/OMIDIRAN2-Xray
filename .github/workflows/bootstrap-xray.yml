@@ -1,0 +1,119 @@
+name: One-time upstream source import
+
+on:
+  push:
+    branches:
+      - xray-migration
+    paths:
+      - .github/workflows/bootstrap-xray.yml
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout migration repository
+        uses: actions/checkout@v4
+        with:
+          ref: xray-migration
+
+      - name: Checkout the original OMIDIRAN2 source
+        uses: actions/checkout@v4
+        with:
+          repository: omid56test2/OMIDIRAN2
+          ref: main
+          path: _upstream
+
+      - name: Import tracked application source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p docs/upstream
+
+          cp _upstream/README.md docs/upstream/README.fa.md
+          cp _upstream/README_en.md docs/upstream/README.en.md
+
+          for file in \
+            .dockerignore Dockerfile GAMING_SKIN.md Procfile \
+            VERCEL-SESSION-HOTFIX.md daylight_skin.py gaming_skin.py \
+            main.py pages.py public_page.py railway.json \
+            relay_trojan.py relay_vless.py relay_vmess.py \
+            requirements.txt speed_limit.py telegram_bot.py \
+            xhttp_siz10.py zerops.yml
+          do
+            cp "_upstream/$file" "./$file"
+          done
+
+          rm -rf _upstream
+
+          cat > .gitignore <<'EOF'
+          .env
+          .env.*
+          !.env.example
+          __pycache__/
+          *.py[cod]
+          .pytest_cache/
+          .venv/
+          venv/
+          data/
+          gateway_state.json
+          gateway_secret.key
+          *.log
+          *.tmp
+          xray
+          xray.zip
+          EOF
+
+          cat > README.md <<'EOF'
+          # OMIDIRAN2-Xray
+
+          Staging workspace for migrating the OMIDIRAN2 panel from its custom Python VLESS/WebSocket relay to Xray Core.
+
+          ## Current migration scope
+
+          - Preserve the FastAPI panel, authentication, subscriptions, Telegram bot, and /data persistence.
+          - Migrate VLESS over WebSocket first and keep the existing public /ws/{uuid} client links.
+          - Keep quota, active/expiry checks, IP limits, traffic counters, and speed limits enforced by the panel.
+          - Keep VMess, Trojan, and XHTTP on their existing handlers until separately migrated and tested.
+
+          ## Safety
+
+          This repository is a staging environment. No production deployment, server restart, or traffic switch is performed by commits here.
+
+          Runtime state, bot tokens, credentials, private keys, and generated data must never be committed. Configure persistent storage at /data.
+
+          ## Upstream source
+
+          The initial source snapshot is imported from omid56test2/OMIDIRAN2 (v3.0.0 source tree). The original Persian and English README files are retained under docs/upstream/.
+
+          ## Xray Core
+
+          The migration pins a verified Xray Core release and checksum in the Docker build. The Xray API and inbound listeners must remain bound to loopback; only the existing public application entrypoint is exposed.
+
+          ## Deployment
+
+          Do not deploy this staging branch to production until CI, compatibility, quota, expiry, IP-limit, and concurrent-session tests pass.
+          EOF
+
+          cat > README_en.md <<'EOF'
+          # OMIDIRAN2-Xray
+
+          A staging workspace for introducing Xray Core as the VLESS/WebSocket data plane while preserving the existing OMIDIRAN2 FastAPI management panel.
+
+          The first migration phase targets VLESS over WebSocket only. Existing client links (/ws/{uuid}), panel authentication, Telegram management, persisted state, quotas, expiry, IP limits, traffic accounting, and speed limits are intended to remain compatible. VMess, Trojan, and XHTTP stay on their existing implementations until individually tested.
+
+          This branch is not connected to production. No live traffic is switched by repository commits.
+
+          Never commit runtime state, tokens, credentials, certificates, or private keys. Keep Xray's management API and internal listener bound to loopback.
+          EOF
+
+          rm -f .github/workflows/bootstrap-xray.yml
+          git add -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: import OMIDIRAN2 v3.0.0 source for Xray migration"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:xray-migration
