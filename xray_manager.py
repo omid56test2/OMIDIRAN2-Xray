@@ -103,6 +103,17 @@ class XrayManager:
             },
             "inbounds": [self._inbound(users)],
             "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+            # Route VLESS data explicitly to freedom; the API module also
+            # creates its own tagged outbound and must not become the default.
+            "routing": {
+                "rules": [
+                    {
+                        "type": "field",
+                        "inboundTag": [self.INBOUND_TAG],
+                        "outboundTag": "direct",
+                    }
+                ]
+            },
         }
 
     async def _read_logs(self) -> None:
