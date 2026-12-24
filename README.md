@@ -1,17 +1,28 @@
 # OMIDIRAN2-Xray
 
-Staging repository for the planned Xray Core migration of OMIDIRAN2.
+Staging workspace for migrating the OMIDIRAN2 panel from its custom Python VLESS/WebSocket relay to Xray Core.
 
-## Migration approach
+## Current migration scope
 
-- Keep the existing FastAPI management panel, Telegram bot, authentication, and persistent state.
-- Introduce Xray Core as the protocol data plane in a controlled, testable migration.
-- Migrate VLESS over WebSocket first while preserving existing client-link compatibility.
-- Keep other protocol handlers unchanged until their own compatibility tests pass.
-- Preserve user activation, expiry, quota, IP-limit, and statistics behavior.
+- Preserve the FastAPI panel, authentication, subscriptions, Telegram bot, and /data persistence.
+- Migrate VLESS over WebSocket first and keep the existing public /ws/{uuid} client links.
+- Keep quota, active/expiry checks, IP limits, traffic counters, and speed limits enforced by the panel.
+- Keep VMess, Trojan, and XHTTP on their existing handlers until separately migrated and tested.
 
 ## Safety
 
-This repository is a staging workspace. No production deployment or live traffic switch is performed by initializing this repository.
+This repository is a staging environment. No production deployment, server restart, or traffic switch is performed by commits here.
 
-Do not commit credentials, private keys, tokens, generated runtime state, or user data.
+Runtime state, bot tokens, credentials, private keys, and generated data must never be committed. Configure persistent storage at /data.
+
+## Upstream source
+
+The initial source snapshot is imported from omid56test2/OMIDIRAN2 (v3.0.0 source tree). The original Persian and English README files are retained under docs/upstream/.
+
+## Xray Core
+
+The migration pins a verified Xray Core release and checksum in the Docker build. The Xray API and inbound listeners must remain bound to loopback; only the existing public application entrypoint is exposed.
+
+## Deployment
+
+Do not deploy this staging branch to production until CI, compatibility, quota, expiry, IP-limit, and concurrent-session tests pass.
