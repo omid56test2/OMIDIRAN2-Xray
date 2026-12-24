@@ -61,6 +61,9 @@ jobs:
 
           docker exec xray-smoke /usr/local/bin/xray api adu \
             --server=127.0.0.1:10085 /app/tests/xray_add_user.json
-          docker exec xray-smoke python /app/tests/xray_e2e_smoke.py
+          if ! docker exec xray-smoke python /app/tests/xray_e2e_smoke.py; then
+            docker logs xray-smoke || true
+            exit 1
+          fi
           docker exec xray-smoke /usr/local/bin/xray api rmu \
             --server=127.0.0.1:10085 -tag=omid-vless-ws omid-smoke-user
