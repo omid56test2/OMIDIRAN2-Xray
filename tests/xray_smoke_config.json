@@ -24,7 +24,19 @@
     }
   ],
   "outbounds": [
-    { "tag": "direct", "protocol": "freedom" }
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "allow",
+            "network": "tcp",
+            "ip": ["127.0.0.1/32"]
+          }
+        ]
+      }
+    }
   ],
   "routing": {
     "rules": [
