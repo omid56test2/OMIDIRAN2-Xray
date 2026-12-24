@@ -45,6 +45,14 @@ class XrayManagerTests(unittest.TestCase):
         self.assertEqual(inbound["streamSettings"]["method"], "websocket")
         self.assertEqual(inbound["streamSettings"]["wsSettings"]["path"], "/vless")
         self.assertEqual(inbound["settings"]["decryption"], "none")
+        self.assertEqual(
+            config["routing"]["rules"][0]["inboundTag"],
+            ["omid-vless-ws"],
+        )
+        self.assertEqual(
+            config["routing"]["rules"][0]["outboundTag"],
+            "direct",
+        )
 
     def test_startup_config_contains_only_eligible_users(self):
         links = {
