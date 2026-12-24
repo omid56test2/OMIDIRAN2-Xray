@@ -245,7 +245,12 @@ class XrayManager:
     async def sync_all(self, links: dict[str, dict[str, Any]]) -> None:
         if not self.running:
             return
-        snapshot = {uid: dict(link) for uid, link in links.items()}
+        # The panel mutates LINKS under this same lock. Snapshot it atomically so
+        # periodic reconciliation cannot die with "dictionary changed size".
+        from main import LINKS_LOCK
+
+        async with LINKS_LOCK:
+            snapshot = {uid: dict(link) for uid, link in links.items()}
         desired = {
             uid for uid, link in snapshot.items()
             if self._eligible(uid, link)
