@@ -39,6 +39,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("OMIDIRAN_PANEL")
 
+# Optional Xray Core process manager; enabled by the migration Docker image.
+XRAY_MANAGER = None
+
 _NORM_RE = [
     (re.compile(r"\[[^\]]{0,40}\]"), "[]"),                                  # [conn_id], [ip]
     (re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}\b"), "<uuid>"),           # full uuid
@@ -169,7 +172,7 @@ def is_browser_request(request: Request) -> bool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan with verified persistent state and periodic autosave."""
-    global http_client, autosave_task
+    global http_client, autosave_task, XRAY_MANAGER
     # ── Startup ──
     limits = httpx.Limits(max_connections=500, max_keepalive_connections=100)
     timeout = httpx.Timeout(30.0, connect=10.0)
@@ -180,6 +183,14 @@ async def lifespan(app: FastAPI):
     # Persistence must be available before the panel starts serving traffic.
     await verify_persistence()
     await load_state()
+
+    # Start Xray only in deployments that explicitly enable the migration.
+    # The manager binds both its WS ingress and management API to loopback.
+    if os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}:
+        from xray_manager import XrayManager
+        XRAY_MANAGER = XrayManager()
+        await XRAY_MANAGER.start(LINKS)
+
     await _tg_start_bot()
     autosave_task = asyncio.create_task(_autosave_loop(), name="omid-state-autosave")
     log_activity("system", "Server started", "ok")
@@ -201,6 +212,9 @@ async def lifespan(app: FastAPI):
 
     # Final synchronous save before the process exits.
     await save_state()
+    if XRAY_MANAGER is not None:
+        await XRAY_MANAGER.stop()
+        XRAY_MANAGER = None
     await _tg_stop_bot()
     if http_client:
         await http_client.aclose()
@@ -426,6 +440,19 @@ async def _autosave_loop() -> None:
     while True:
         await asyncio.sleep(PERSISTENCE_INTERVAL)
         await save_state()
+
+
+async def _sync_xray_link(uid: str) -> None:
+    """Mirror one panel link into Xray without making panel writes fail on API errors."""
+    manager = XRAY_MANAGER
+    if manager is None:
+        return
+    async with LINKS_LOCK:
+        link = dict(LINKS[uid]) if uid in LINKS else None
+    try:
+        await manager.sync_user(uid, link)
+    except Exception:
+        logger.exception("Xray user synchronization failed for config %s", uid[:8])
 
 # ── In-memory state ───────────────────────────────────────────────────────────
 connections: dict = {}
@@ -1736,6 +1763,7 @@ async def make_link(
                 if uid not in ids:
                     ids.append(uid)
     await save_state()
+    await _sync_xray_link(uid)
     log_activity("link", f'Config "{LINKS[uid]["label"]}" created', "ok")
     return uid, LINKS[uid]
 
@@ -1753,6 +1781,7 @@ async def remove_link(uid: str) -> str | None:
                 if uid in ids:
                     ids.remove(uid)
     await save_state()
+    await _sync_xray_link(uid)
     log_activity("link", f'Config "{label}" deleted', "err")
     return label
 
@@ -1764,6 +1793,7 @@ async def set_link_active(uid: str, active: bool) -> dict | None:
         label = LINKS[uid]["label"]
     log_activity("link", f'Config "{label}" {"enabled" if active else "disabled"}', "ok" if active else "warn")
     await save_state()
+    await _sync_xray_link(uid)
     return LINKS[uid]
 
 async def update_link_field(uid: str, field: str, value) -> dict | None:
@@ -1775,6 +1805,7 @@ async def update_link_field(uid: str, field: str, value) -> dict | None:
         link = dict(LINKS[uid])
     log_activity("link", f'Config "{link.get("label", "?")}" updated: {field}', "info")
     await save_state()
+    await _sync_xray_link(uid)
     return link
 
 async def reset_link_usage(uid: str) -> dict | None:
@@ -1788,6 +1819,7 @@ async def reset_link_usage(uid: str) -> dict | None:
         link = dict(LINKS[uid])
     log_activity("link", f'Config "{link.get("label", "?")}" usage reset', "info")
     await save_state()
+    await _sync_xray_link(uid)
     return link
 
 # ── Shared subscription-group helpers (web API and Telegram bot) ──
@@ -2004,6 +2036,7 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
                     ids.append(uid)
 
     await save_state()
+    await _sync_xray_link(uid)
     return {"ok": True}
 
 @app.delete("/api/links/{uid}")
