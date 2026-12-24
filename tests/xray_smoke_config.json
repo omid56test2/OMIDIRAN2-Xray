@@ -25,5 +25,14 @@
   ],
   "outbounds": [
     { "tag": "direct", "protocol": "freedom" }
-  ]
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["omid-vless-ws"],
+        "outboundTag": "direct"
+      }
+    ]
+  }
 }
