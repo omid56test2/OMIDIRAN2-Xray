@@ -1,0 +1,65 @@
+name: Xray migration CI
+
+on:
+  push:
+    branches:
+      - xray-migration
+  pull_request:
+    branches:
+      - xray-migration
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Compile Python sources
+        run: python -m compileall -q .
+
+      - name: Test Xray manager policy
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the pinned Xray image
+        run: docker build --pull --tag omidiran2-xray:ci .
+
+      - name: Smoke test Xray API user add/remove
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name xray-smoke \
+            --entrypoint /usr/local/bin/xray \
+            omidiran2-xray:ci run -config /app/tests/xray_smoke_config.json
+          cleanup() { docker rm -f xray-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 40); do
+            if docker exec xray-smoke python -c \
+              "import socket; s=socket.create_connection(('127.0.0.1',10085),timeout=1); s.close()"
+            then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          test "$ready" = "1"
+
+          docker exec xray-smoke /usr/local/bin/xray api adu \
+            --server=127.0.0.1:10085 /app/tests/xray_add_user.json
+          docker exec xray-smoke /usr/local/bin/xray api rmu \
+            --server=127.0.0.1:10085 -tag=omid-vless-ws omid-smoke-user
