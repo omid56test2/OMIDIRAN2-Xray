@@ -67,3 +67,34 @@ jobs:
           fi
           docker exec xray-smoke /usr/local/bin/xray api rmu \
             --server=127.0.0.1:10085 -tag=omid-vless-ws omid-smoke-user
+      - name: Smoke test panel startup and Xray health
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() { docker rm -f omid-panel-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name omid-panel-smoke \
+            -p 127.0.0.1:18080:8000 omidiran2-xray:ci
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            response=$(curl --fail --silent --show-error http://127.0.0.1:18080/health 2>/dev/null || true)
+            if [[ "${response}" == *'"xray":"running"'* ]]; then
+              ready=1
+              break
+            fi
+
+            running=$(docker inspect -f '{{.State.Running}}' omid-panel-smoke 2>/dev/null || echo false)
+            if [[ "${running}" != "true" ]]; then
+              docker logs omid-panel-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [[ "${ready}" != "1" ]]; then
+            docker logs omid-panel-smoke || true
+            echo "Panel did not report a healthy Xray process."
+            exit 1
+          fi
