@@ -1205,7 +1205,15 @@ async def root(request: Request):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "connections": len(connections), "uptime": uptime()}
+    manager = XRAY_MANAGER
+    if manager is not None and not manager.running:
+        raise HTTPException(status_code=503, detail="Xray Core is unavailable")
+    return {
+        "status": "ok",
+        "xray": "running" if manager is not None else "disabled",
+        "connections": len(connections),
+        "uptime": uptime(),
+    }
 
 # ── Subscription (single link) ────────────────────────────────────────────────
 @app.get("/sub/{uuid}")
