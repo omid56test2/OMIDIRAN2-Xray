@@ -13,9 +13,15 @@ Altare Docker Apps currently run `linux/amd64` images. Keep the image platform s
 
 ## First-time GitHub Container Registry access
 
-GitHub Container Registry packages are private by default on first publish.
+GitHub Container Registry packages are private by default on first publish. The publishing workflow uses a repository Actions secret named `GHCR_PAT`.
 
-Choose one of these approaches:
+Before the first image publish:
+
+1. On the GitHub account that owns the image namespace (`omid56test2`), create a **Personal Access Token (classic)** with only the `write:packages` scope. GitHub documents that classic tokens are used for GHCR authentication.
+2. In this repository, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `GHCR_PAT` and paste the token value there. Never commit it or send it in chat.
+3. Re-run the latest `Xray migration CI` workflow after saving the secret.
+
+Choose one of these image visibility approaches:
 
 1. **Public image:** after the first successful publish, open the `omidiran2-xray` package in GitHub → Package settings → Change visibility → Public. A public GHCR image can be pulled anonymously.
 2. **Private image:** leave it private. In Altare's Docker App form, enable Private registry and enter GitHub username `omid56test2` plus a GitHub Personal Access Token (classic) with only `read:packages`. Enter the token directly into Altare; do not put it in this repository or send it in chat.
