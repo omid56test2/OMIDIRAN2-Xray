@@ -31,6 +31,25 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
 
+      - name: Validate Pelican staging assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n pelican/install.sh pelican/start.sh
+          python -m json.tool pelican/egg-omidiran2-xray.json >/dev/null
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          egg = json.loads(Path("pelican/egg-omidiran2-xray.json").read_text())
+          script = Path("pelican/install.sh").read_text()
+          assert egg["meta"]["version"] == "PTDL_v2"
+          assert egg["scripts"]["installation"]["script"] == script
+          assert egg["startup"] == "bash /home/container/pelican/start.sh"
+          assert egg["docker_images"]["Pelican Python 3.11"] == "ghcr.io/pelican-eggs/yolks:python_3.11"
+          print("PASS: Pelican egg JSON, install script and startup command")
+          PY
+
       - name: Test Xray manager policy
         run: python -m unittest discover -s tests -v
 
