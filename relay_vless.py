@@ -26,6 +26,7 @@ from main import (
     log_connection,
 )
 from speed_limit import throttle
+from quota_policy import quota_allowance
 
 XRAY_ENABLED = os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 XRAY_WS_URL = os.environ.get("XRAY_WS_URL", "ws://127.0.0.1:10001/vless")
@@ -42,22 +43,27 @@ def _ws_client_ip(ws: WebSocket) -> str:
     return ws.client.host if ws.client else "unknown"
 
 
-async def _check_and_account(uid: str, amount: int, direction: str) -> bool:
-    # Keep the quota check and accounting atomic, as in the original relay.
+async def _check_and_account(uid: str, amount: int, direction: str) -> int:
+    # Check the remaining quota and account only the bytes that can be relayed.
+    # The lock makes upload/download accounting atomic across simultaneous tasks.
     from main import LINKS_LOCK, LINKS, is_link_allowed, stats, hourly_traffic, now_ir
 
     async with LINKS_LOCK:
         link = LINKS.get(uid)
         if not link or not is_link_allowed(link):
-            return False
+            return 0
 
-        link["used_bytes"] = int(link.get("used_bytes", 0) or 0) + amount
+        accepted = quota_allowance(link, amount)
+        if accepted <= 0:
+            return 0
+
+        link["used_bytes"] = int(link.get("used_bytes", 0) or 0) + accepted
         counter = "up_bytes" if direction == "up" else "down_bytes"
-        link[counter] = int(link.get(counter, 0) or 0) + amount
-        stats["total_bytes"] = int(stats.get("total_bytes", 0) or 0) + amount
+        link[counter] = int(link.get(counter, 0) or 0) + accepted
+        stats["total_bytes"] = int(stats.get("total_bytes", 0) or 0) + accepted
         hour_key = now_ir().strftime("%H:00")
-        hourly_traffic[hour_key] = int(hourly_traffic.get(hour_key, 0) or 0) + amount
-        return True
+        hourly_traffic[hour_key] = int(hourly_traffic.get(hour_key, 0) or 0) + accepted
+        return accepted
 
 
 async def websocket_tunnel(ws: WebSocket, uuid: str):
@@ -120,16 +126,24 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     if not payload:
                         continue
 
-                    if not await _check_and_account(uuid, len(payload), "up"):
+                    original_size = len(payload)
+                    accepted = await _check_and_account(uuid, original_size, "up")
+                    if accepted <= 0:
                         await ws.close(code=1008, reason="quota/disabled")
                         await upstream.close(code=1008, reason="quota/disabled")
                         return
 
-                    await throttle(uuid, len(payload))
+                    payload = payload[:accepted]
+                    await throttle(uuid, accepted)
                     stats["total_requests"] = int(stats.get("total_requests", 0) or 0) + 1
                     if conn_id in connections:
-                        connections[conn_id]["bytes"] += len(payload)
+                        connections[conn_id]["bytes"] += accepted
                     await upstream.send(payload)
+
+                    if accepted < original_size:
+                        await ws.close(code=1008, reason="quota reached")
+                        await upstream.close(code=1008, reason="quota reached")
+                        return
 
             async def xray_to_client():
                 async for message in upstream:
@@ -137,15 +151,23 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     if not payload:
                         continue
 
-                    if not await _check_and_account(uuid, len(payload), "down"):
+                    original_size = len(payload)
+                    accepted = await _check_and_account(uuid, original_size, "down")
+                    if accepted <= 0:
                         await ws.close(code=1008, reason="quota/disabled")
                         await upstream.close(code=1008, reason="quota/disabled")
                         return
 
-                    await throttle(uuid, len(payload))
+                    payload = payload[:accepted]
+                    await throttle(uuid, accepted)
                     if conn_id in connections:
-                        connections[conn_id]["bytes"] += len(payload)
+                        connections[conn_id]["bytes"] += accepted
                     await ws.send_bytes(payload)
+
+                    if accepted < original_size:
+                        await ws.close(code=1008, reason="quota reached")
+                        await upstream.close(code=1008, reason="quota reached")
+                        return
 
             tasks = {
                 asyncio.create_task(client_to_xray(), name=f"vless-up-{conn_id}"),
