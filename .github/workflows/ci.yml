@@ -110,12 +110,18 @@ jobs:
       - name: Publish tested image to GitHub Container Registry
         if: github.event_name == 'push' && github.ref == 'refs/heads/xray-migration'
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PAT }}
+          GHCR_USERNAME: omid56test2
           IMAGE_NAME: ghcr.io/omid56test2/omidiran2-xray
         shell: bash
         run: |
           set -euo pipefail
-          echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if [[ -z "${GHCR_TOKEN:-}" ]]; then
+            echo "::warning::GHCR_PAT is not configured; tested image was not published."
+            echo "Create a GitHub PAT (classic) with write:packages and save it as the GHCR_PAT repository Actions secret."
+            exit 0
+          fi
+          echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USERNAME}" --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           SHORT_SHA="${GITHUB_SHA:0:12}"
           docker tag omidiran2-xray:ci "${IMAGE_NAME}:staging"
