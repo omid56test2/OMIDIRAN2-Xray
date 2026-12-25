@@ -41,7 +41,7 @@ jobs:
 
       - name: Build the pinned Xray image
         run: >-
-          docker build --pull
+          docker build --pull --platform linux/amd64
           --label org.opencontainers.image.source=https://github.com/omid56test2/OMIDIRAN2-Xray
           --tag omidiran2-xray:ci .
 
