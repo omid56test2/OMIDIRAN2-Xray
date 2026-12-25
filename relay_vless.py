@@ -27,6 +27,8 @@ from main import (
 )
 from speed_limit import throttle
 from quota_policy import quota_allowance
+# Legacy protocol helpers remain public for VMess/XHTTP modules that reuse them.
+from relay_vless_legacy import parse_vless_header
 
 XRAY_ENABLED = os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 XRAY_WS_URL = os.environ.get("XRAY_WS_URL", "ws://127.0.0.1:10001/vless")
