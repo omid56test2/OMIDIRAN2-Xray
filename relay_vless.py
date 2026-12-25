@@ -66,6 +66,33 @@ async def _check_and_account(uid: str, amount: int, direction: str) -> int:
         return accepted
 
 
+async def check_and_use(uid: str, amount: int, direction: str = "") -> bool:
+    """Compatibility helper retained for VMess, which imports this function.
+
+    VMess treats each frame as an indivisible encrypted record, so accept it
+    only when the complete frame fits in the remaining quota.
+    """
+    from main import LINKS_LOCK, LINKS, is_link_allowed, stats, hourly_traffic, now_ir
+
+    async with LINKS_LOCK:
+        link = LINKS.get(uid)
+        if not link or not is_link_allowed(link):
+            return False
+        accepted = quota_allowance(link, amount)
+        if accepted != amount:
+            return False
+
+        link["used_bytes"] = int(link.get("used_bytes", 0) or 0) + accepted
+        if direction == "up":
+            link["up_bytes"] = int(link.get("up_bytes", 0) or 0) + accepted
+        elif direction == "down":
+            link["down_bytes"] = int(link.get("down_bytes", 0) or 0) + accepted
+        stats["total_bytes"] = int(stats.get("total_bytes", 0) or 0) + accepted
+        hour_key = now_ir().strftime("%H:00")
+        hourly_traffic[hour_key] = int(hourly_traffic.get(hour_key, 0) or 0) + accepted
+        return True
+
+
 async def websocket_tunnel(ws: WebSocket, uuid: str):
     # Backward-compatible local development mode. Production Docker enables
     # Xray explicitly and fails startup if the core cannot be started.
