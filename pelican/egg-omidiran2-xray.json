@@ -1,0 +1,35 @@
+{
+  "_comment": "OMIDIRAN2-Xray staging egg. Import into Pelican Panel and create a new, separate staging server.",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-25T00:00:00+00:00",
+  "name": "OMID-IRAN Panel (Xray Staging)",
+  "author": "OMID-IRAN",
+  "description": "Staging-only Python 3.11 panel with pinned Xray Core. Installs the xray-migration branch and stores runtime state under /home/container/data. Never use this egg for the production server.",
+  "features": null,
+  "docker_images": {
+    "Pelican Python 3.11": "ghcr.io/pelican-eggs/yolks:python_3.11"
+  },
+  "file_denylist": [
+    ".env",
+    "*.pem",
+    "gateway_secret.key"
+  ],
+  "startup": "bash /home/container/pelican/start.sh",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\":[\"Uvicorn running on http://0.0.0.0:\"]}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/usr/bin/env bash\nset -euo pipefail\n\nAPP_REPO=\"https://github.com/omid56test2/OMIDIRAN2-Xray.git\"\nAPP_BRANCH=\"xray-migration\"\nXRAY_VERSION=\"v26.12.22\"\n\necho \"[install] Preparing OMIDIRAN2-Xray for Pelican...\"\napt-get update\napt-get install -y --no-install-recommends ca-certificates curl git unzip\nrm -rf /var/lib/apt/lists/*\n\nmkdir -p /mnt/server\ncd /mnt/server\n\n# Never overwrite an existing server installation or its data.\nif [[ -e /mnt/server/main.py || -e /mnt/server/.git ]]; then\n  echo \"[install] An existing app is already present in /mnt/server; refusing to overwrite it.\"\n  exit 10\nfi\n\ngit clone --depth 1 --single-branch --branch \"${APP_BRANCH}\" \"${APP_REPO}\" /mnt/server\ncd /mnt/server\n\npython -m venv /mnt/server/.venv\n/mnt/server/.venv/bin/python -m pip install --upgrade pip\n/mnt/server/.venv/bin/python -m pip install --no-cache-dir -r /mnt/server/requirements.txt\n\ncase \"$(uname -m)\" in\n  x86_64|amd64)\n    XRAY_ARCH=\"64\"\n    XRAY_SHA256=\"70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e\"\n    ;;\n  aarch64|arm64)\n    XRAY_ARCH=\"arm64-v8a\"\n    XRAY_SHA256=\"8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6\"\n    ;;\n  *)\n    echo \"[install] Unsupported CPU architecture: $(uname -m)\"\n    exit 11\n    ;;\nesac\n\nXRAY_URL=\"https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-${XRAY_ARCH}.zip\"\nmkdir -p /mnt/server/bin /mnt/server/data /tmp/omid-xray\ncurl --fail --show-error --location --retry 3 \"${XRAY_URL}\" -o /tmp/xray.zip\necho \"${XRAY_SHA256}  /tmp/xray.zip\" | sha256sum --check\nunzip -q /tmp/xray.zip -d /mnt/server/bin\ntest -x /mnt/server/bin/xray\nchmod 0755 /mnt/server/bin/xray\nchmod 0755 /mnt/server/pelican/start.sh\nrm -f /tmp/xray.zip\n\necho \"[install] Python dependencies and verified Xray Core are ready.\"\necho \"[install] Application branch: ${APP_BRANCH}; Xray: ${XRAY_VERSION}\"\nexit 0\n",
+      "container": "python:3.11-slim-bookworm",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": []
+}
