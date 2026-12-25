@@ -27,6 +27,7 @@ from main import (
 )
 from speed_limit import throttle
 from quota_policy import quota_allowance
+from websocket_guard import ClientWebSocketGuard
 # Legacy protocol helpers remain public for VMess/XHTTP modules that reuse them.
 from relay_vless_legacy import parse_vless_header
 
@@ -128,6 +129,7 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
         "bytes": 0,
     }
     log_connection(uuid, link.get("label", "?"), ip)
+    client_ws = ClientWebSocketGuard(ws)
 
     upstream = None
     try:
@@ -146,8 +148,13 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
 
             async def client_to_xray():
                 while True:
-                    message = await ws.receive()
+                    try:
+                        message = await ws.receive()
+                    except WebSocketDisconnect:
+                        await client_ws.mark_closed()
+                        return
                     if message.get("type") == "websocket.disconnect":
+                        await client_ws.mark_closed()
                         return
                     payload = message.get("bytes")
                     if payload is None:
@@ -158,7 +165,7 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     original_size = len(payload)
                     accepted = await _check_and_account(uuid, original_size, "up")
                     if accepted <= 0:
-                        await ws.close(code=1008, reason="quota/disabled")
+                        await client_ws.close(code=1008, reason="quota/disabled")
                         await upstream.close(code=1008, reason="quota/disabled")
                         return
 
@@ -170,7 +177,7 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     await upstream.send(payload)
 
                     if accepted < original_size:
-                        await ws.close(code=1008, reason="quota reached")
+                        await client_ws.close(code=1008, reason="quota reached")
                         await upstream.close(code=1008, reason="quota reached")
                         return
 
@@ -183,7 +190,7 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     original_size = len(payload)
                     accepted = await _check_and_account(uuid, original_size, "down")
                     if accepted <= 0:
-                        await ws.close(code=1008, reason="quota/disabled")
+                        await client_ws.close(code=1008, reason="quota/disabled")
                         await upstream.close(code=1008, reason="quota/disabled")
                         return
 
@@ -191,10 +198,12 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
                     await throttle(uuid, accepted)
                     if conn_id in connections:
                         connections[conn_id]["bytes"] += accepted
-                    await ws.send_bytes(payload)
+                    if not await client_ws.send_bytes(payload):
+                        await upstream.close()
+                        return
 
                     if accepted < original_size:
-                        await ws.close(code=1008, reason="quota reached")
+                        await client_ws.close(code=1008, reason="quota reached")
                         await upstream.close(code=1008, reason="quota reached")
                         return
 
@@ -224,17 +233,11 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
     except (asyncio.TimeoutError, OSError, ConnectionClosed) as exc:
         stats["total_errors"] = int(stats.get("total_errors", 0) or 0) + 1
         logger.warning("VLESS/Xray bridge unavailable: %s", type(exc).__name__)
-        try:
-            await ws.close(code=RELAY_CLOSE_CODE, reason="upstream unavailable")
-        except Exception:
-            pass
+        await client_ws.close(code=RELAY_CLOSE_CODE, reason="upstream unavailable")
     except Exception:
         stats["total_errors"] = int(stats.get("total_errors", 0) or 0) + 1
         logger.exception("Unexpected VLESS/Xray bridge error")
-        try:
-            await ws.close(code=RELAY_CLOSE_CODE, reason="upstream error")
-        except Exception:
-            pass
+        await client_ws.close(code=RELAY_CLOSE_CODE, reason="upstream error")
     finally:
         connections.pop(conn_id, None)
         request_save()
