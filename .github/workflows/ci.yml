@@ -1,0 +1,129 @@
+name: Xray migration CI
+
+on:
+  push:
+    branches:
+      - xray-migration
+  pull_request:
+    branches:
+      - xray-migration
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xray-migration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Compile Python sources
+        run: python -m compileall -q .
+
+      - name: Test Xray manager policy
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the pinned Xray image
+        run: >-
+          docker build --pull --platform linux/amd64
+          --label org.opencontainers.image.source=https://github.com/omid56test2/OMIDIRAN2-Xray
+          --tag omidiran2-xray:ci .
+
+      - name: Smoke test Xray API user add/remove
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name xray-smoke \
+            --entrypoint /usr/local/bin/xray \
+            omidiran2-xray:ci run -config /app/tests/xray_smoke_config.json
+          cleanup() { docker rm -f xray-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 40); do
+            if docker exec xray-smoke python -c \
+              "import socket; s=socket.create_connection(('127.0.0.1',10085),timeout=1); s.close()"
+            then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          test "$ready" = "1"
+
+          docker exec xray-smoke /usr/local/bin/xray api adu \
+            --server=127.0.0.1:10085 /app/tests/xray_add_user.json
+          if ! docker exec xray-smoke python /app/tests/xray_e2e_smoke.py; then
+            docker logs xray-smoke || true
+            exit 1
+          fi
+          docker exec xray-smoke /usr/local/bin/xray api rmu \
+            --server=127.0.0.1:10085 -tag=omid-vless-ws omid-smoke-user
+      - name: Smoke test panel startup and Xray health
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() { docker rm -f omid-panel-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name omid-panel-smoke \
+            -p 127.0.0.1:18080:8000 omidiran2-xray:ci
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            response=$(curl --fail --silent --show-error http://127.0.0.1:18080/health 2>/dev/null || true)
+            if [[ "${response}" == *'"xray":"running"'* ]]; then
+              ready=1
+              break
+            fi
+
+            running=$(docker inspect -f '{{.State.Running}}' omid-panel-smoke 2>/dev/null || echo false)
+            if [[ "${running}" != "true" ]]; then
+              docker logs omid-panel-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [[ "${ready}" != "1" ]]; then
+            docker logs omid-panel-smoke || true
+            echo "Panel did not report a healthy Xray process."
+            exit 1
+          fi
+
+      - name: Publish tested image to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/xray-migration'
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_PAT }}
+          GHCR_USERNAME: omid56test2
+          IMAGE_NAME: ghcr.io/omid56test2/omidiran2-xray
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GHCR_TOKEN:-}" ]]; then
+            echo "::error::GHCR_PAT is not configured; refusing to report a successful publish."
+            echo "Create a GitHub PAT (classic) with write:packages and save it as the GHCR_PAT repository Actions secret."
+            exit 1
+          fi
+          echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USERNAME}" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          docker tag omidiran2-xray:ci "${IMAGE_NAME}:staging"
+          docker tag omidiran2-xray:ci "${IMAGE_NAME}:sha-${SHORT_SHA}"
+          docker push "${IMAGE_NAME}:sha-${SHORT_SHA}"
+          docker push "${IMAGE_NAME}:staging"

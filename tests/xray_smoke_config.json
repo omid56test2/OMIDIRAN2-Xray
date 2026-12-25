@@ -1,0 +1,50 @@
+{
+  "log": { "loglevel": "debug" },
+  "api": {
+    "tag": "api",
+    "listen": "127.0.0.1:10085",
+    "services": ["HandlerService", "StatsService"]
+  },
+  "stats": {},
+  "inbounds": [
+    {
+      "tag": "omid-vless-ws",
+      "listen": "127.0.0.1",
+      "port": 10001,
+      "protocol": "vless",
+      "settings": {
+        "users": [],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "method": "websocket",
+        "security": "none",
+        "wsSettings": { "path": "/vless" }
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "allow",
+            "network": "tcp",
+            "ip": ["127.0.0.1/32"]
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["omid-vless-ws"],
+        "outboundTag": "direct"
+      }
+    ]
+  }
+}

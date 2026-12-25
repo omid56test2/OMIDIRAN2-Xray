@@ -1,0 +1,25 @@
+{
+  "inbounds": [
+    {
+      "tag": "omid-vless-ws",
+      "listen": "127.0.0.1",
+      "port": 10001,
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30811",
+            "email": "omid-smoke-user",
+            "level": 0
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "method": "websocket",
+        "security": "none",
+        "wsSettings": { "path": "/vless" }
+      }
+    }
+  ]
+}
