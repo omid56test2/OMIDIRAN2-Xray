@@ -116,9 +116,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GHCR_TOKEN:-}" ]]; then
-            echo "::warning::GHCR_PAT is not configured; tested image was not published."
+            echo "::error::GHCR_PAT is not configured; refusing to report a successful publish."
             echo "Create a GitHub PAT (classic) with write:packages and save it as the GHCR_PAT repository Actions secret."
-            exit 0
+            exit 1
           fi
           echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USERNAME}" --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
