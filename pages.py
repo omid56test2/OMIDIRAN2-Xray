@@ -511,232 +511,62 @@ __DASHBOARD_CSS__
 .fx-seg button.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:var(--focus-ring)}
 @media(max-width:560px){.fx-seg{grid-template-columns:1fr}.tab-btn{padding:8px 12px}}
 </style>
+<style>
+/* OMID · Balanced protocol palette */
+.pc-vmess{background:rgba(139,92,246,.14);color:#A78BFA}
+.pc-shadowsocks{background:rgba(20,184,166,.14);color:#2DD4BF}
+.pc-trojan{background:var(--red-bg);color:var(--red-t)}
+
+/* OMID · Focused Add User action */
+.btn-add-user{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:40px;padding:9px 16px;border:1px solid rgba(16,185,129,.34);
+  border-radius:12px;background:linear-gradient(135deg,#059669 0%,#16A34A 100%);
+  color:#fff;font:inherit;font-size:11px;font-weight:850;letter-spacing:.01em;
+  white-space:nowrap;cursor:pointer;box-shadow:0 7px 18px rgba(16,185,129,.20);
+  transition:transform .18s ease,filter .18s ease,box-shadow .18s ease;
+}
+.btn-add-user i{font-size:16px}
+.btn-add-user:hover{transform:translateY(-1px);filter:brightness(1.08);box-shadow:0 10px 24px rgba(16,185,129,.27)}
+.btn-add-user:active{transform:translateY(0)}
+.btn-add-user:focus-visible{outline:2px solid #5EEAD4;outline-offset:3px}
+
+/* OMID · Add User modal */
+.modal-user-create{
+  max-width:1100px;width:calc(100% - 32px);max-height:92vh;
+  padding:0;overflow:hidden;border-radius:22px;
+}
+.modal-user-create .create-panel{
+  margin:0;border:0;border-radius:inherit;box-shadow:none;
+  background:var(--surface-solid);backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+.modal-user-create .create-panel::before{display:none}
+.modal-user-create .cp-head{padding-inline-end:68px;border-bottom:1px solid var(--card-b)}
+.modal-user-create .cp-body.cp-user-create{
+  max-height:calc(92vh - 105px);overflow-y:auto;overscroll-behavior:contain;
+}
+@media(max-width:700px){
+  .modal-user-create{width:calc(100% - 16px);max-height:calc(100dvh - 16px);border-radius:16px}
+  .modal-user-create .cp-head{padding:15px 15px 13px;padding-inline-end:58px}
+  .modal-user-create .cp-body.cp-user-create{
+    max-height:calc(100dvh - 115px);padding:4px 14px 15px;
+  }
+  .btn-add-user{min-height:38px;padding:8px 12px}
+}
+</style>
 </head>
 <body>
 <div class="toast" id="toast"></div>
 
 
-<div class="modal-bg" id="modal-edit-link">
-  <div class="modal">
-    <button class="modal-close" onclick="closeModal('modal-edit-link')"><i class="ti ti-x"></i></button>
-    <div class="modal-title"><i class="ti ti-edit"></i> Edit User</div>
-    <input type="hidden" id="el-uuid">
-    <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
-    <div class="fg" style="margin-bottom:13px"><label>Client ID (Xray custom ID)</label><input class="fi cp-mono-input" id="el-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. Telegram-ID-IRAN5090" style="width:100%"><small class="cp-field-note">1–30 UTF-8 bytes or a standard UUID. Leave empty to generate a new ID.</small></div>
-    <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
-    <div class="fg user-editor-inbounds" style="margin-bottom:15px">
-      <label>Assigned Inbounds</label>
-      <label class="user-inbound-choice user-inbound-select-all"><input type="checkbox" id="el-select-all" onchange="toggleEditInboundSelectAll(this.checked)"><span><i class="ti ti-checkbox"></i> Select All Inbounds</span></label>
-      <div class="user-inbounds-picker" id="el-inbounds-list">
-        <div class="user-inbound-loading">Loading Inbounds…</div>
-      </div>
-      <div class="cp-mini-hint">Select the profiles this User should receive. At least one Inbound must remain assigned.</div>
-    </div>
-    <div class="form-row" style="margin-bottom:13px">
-      <div class="fg" style="flex:1"><label>Quota (0 = Unlimited)</label><input class="fi" id="el-val" type="number" min="0" step="0.1" style="width:100%"></div>
-      <div class="fg"><label>Unit</label><select class="fs" id="el-unit"><option value="GB">GB</option><option value="MB">MB</option></select></div>
-    </div>
-    <div class="fg" style="margin-bottom:13px"><label>Expiry days (0 = unlimited, -1 = keep current)</label><input class="fi" id="el-exp" type="number" min="-1" step="1" style="width:100%"></div>
-    <div class="fg" style="margin-bottom:13px"><label>Note</label><input class="fi" id="el-note" style="width:100%"></div>
-    <div class="form-row" style="margin-bottom:16px">
-      <div class="fg" style="flex:1"><label>IP Limit (0 = Unlimited)</label><input class="fi" id="el-iplimit" type="number" min="0" step="1" style="width:100%"></div>
-      <div class="fg" style="flex:1"><label>Speed Limit (0 = Unlimited)</label><input class="fi" id="el-speed" type="number" min="0" step="0.5" style="width:100%"></div>
-      <div class="fg"><label>Unit</label><select class="fs" id="el-speed-unit"><option value="MBIT">Mbps</option><option value="KB">KB/s</option><option value="MB">MB/s</option></select></div>
-    </div>
-    <div class="cl"><i class="ti ti-lock"></i><span>Inbound protocol, TLS, public path and port are system-managed. This editor changes the User account only.</span></div>
-    <div class="cl"><i class="ti ti-info-circle"></i><span>Expiry -1 keeps the current expiry, 0 means unlimited. Quota 0 means unlimited traffic.</span></div>
-    <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
-      <button class="btn btn-o" onclick="closeModal('modal-edit-link')">Cancel</button>
-      <button class="btn btn-p" onclick="saveEditLink()"><i class="ti ti-check"></i> Save Changes</button>
-    </div>
-  </div>
-</div>
-<div class="mob-top">
-  <div class="ml">
-    <div class="mob-logo"><img src="data:image/png;base64,__LOGO_B64__" alt="OMID"></div>
-    <div class="mob-brand-copy"><span class="mob-title">OMID-IRAN PANEL</span><span class="mob-subtitle">Free For All · v3.0.0</span></div>
-  </div>
-  <div class="mob-right">
-    <span class="top-status"><span class="dot dg pulse"></span> SYSTEM ONLINE</span>
-    <button class="lang-btn" onclick="toggleUiLang()" id="lang-btn">FA / EN</button>
-    <button class="theme-mob" id="theme-mob-btn" onclick="toggleTheme()"><i class="ti ti-sun" id="theme-mob-icon"></i></button>
-    <button class="menu-btn" id="open-sb"><i class="ti ti-menu-2"></i></button>
-  </div>
-</div>
-<div class="overlay" id="overlay"></div>
-<aside class="sidebar" id="sb">
-  <button class="sb-close" id="close-sb"><i class="ti ti-x"></i></button>
-  <div class="logo">
-    <div class="logo-img"><img src="data:image/png;base64,__LOGO_B64__" alt="OMID"></div>
-    <div><div class="logo-name">OMID-IRAN PANEL</div><div class="logo-sub">Free For All · v3.0.0</div><div class="logo-meta">OMID NETWORK NODE</div></div>
-  </div>
-  <div class="side-telemetry">
-    <div class="telemetry-head"><span>CORE TELEMETRY</span><span class="telemetry-led"></span></div>
-    <div class="telemetry-grid">
-      <div><span>NODE</span><b>OMID-01</b></div>
-      <div><span>ENGINE</span><b>Xray Core · 4 WS profiles</b></div>
-    </div>
-  </div>
-  <div class="nav-wrap">
-    <div class="nav-sec"><span class="nav-sec-label">PANEL</span></div>
-    <div class="nav-it on" data-pg="overview"><i class="ti ti-layout-dashboard"></i><span class="nav-label">Dashboard</span></div>
-    <div class="nav-it" data-pg="inbounds"><i class="ti ti-network"></i><span class="nav-label">Inbounds</span></div>
-    <div class="nav-it" data-pg="users"><i class="ti ti-users"></i><span class="nav-label">Users</span></div>
-    <div class="nav-it" data-pg="connections"><i class="ti ti-plug-connected"></i><span class="nav-label">Connections</span></div>
-    <div class="nav-sec"><span class="nav-sec-label">SYSTEM</span></div>
-    <div class="nav-it" data-pg="logs"><i class="ti ti-history"></i><span class="nav-label">Logs</span></div>
-    <div class="nav-it" data-pg="telegram"><i class="ti ti-brand-telegram"></i><span class="nav-label">Telegram</span></div>
-    <div class="nav-it" data-pg="settings"><i class="ti ti-settings"></i><span class="nav-label">Settings</span></div>
-    <div class="nav-it" data-pg="support"><i class="ti ti-headset"></i><span class="nav-label">Support</span></div>
-  </div>
-  <div class="sb-foot">
-    <button class="side-lang" onclick="toggleUiLang()"><i class="ti ti-language"></i><span id="side-lang-label" data-i18n-fixed="true">FA / EN · Bilingual</span></button>
-    <button class="theme-btn" onclick="toggleTheme()"><i class="ti ti-moon" id="theme-icon"></i> <span id="theme-label" data-i18n-fixed="true">Light Mode</span></button>
-    <button class="logout-btn" id="logout-btn"><i class="ti ti-logout"></i> Logout</button>
-  </div>
-</aside>
-<main class="main">
-<section class="pg on" id="pg-overview">
-  <div class="topbar">
-    <div><div class="tb-title"><i class="ti ti-layout-dashboard"></i> Dashboard</div><div class="tb-sub" id="last-upd">Loading...</div></div>
-    <div class="tb-right">
-      <span class="badge bg-purple server-ip-badge" id="server-ip-badge" title="Server IP">
-        <span class="server-ip-flag-wrap" id="server-ip-flag-wrap">
-          <img id="server-ip-flag" class="server-ip-flag" alt="" title="Server IP" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-        </span>
-        <span id="server-ip-text">…</span>
-      </span>
-      <span class="badge bg-green"><span class="dot dg pulse"></span> Active</span>
-      <span class="badge bg-blue" id="uptime-badge">—</span>
-      <button class="btn btn-p btn-sm" onclick="refreshAll()"><i class="ti ti-refresh"></i> Refresh</button>
-    </div>
-  </div>
-  <div class="tabbar" data-tabgroup="ov">
-    <button class="tab-btn on" data-tab="main" onclick="pgTab('ov','main')"><i class="ti ti-layout-dashboard"></i> Overview</button>
-    <button class="tab-btn" data-tab="traffic" onclick="pgTab('ov','traffic')"><i class="ti ti-chart-area"></i> Traffic Details</button>
-  </div>
-  <div class="tabpane on" data-tabgroup="ov" data-tab="main">
-  <div class="metrics">
-    <div class="metric"><div class="m-icon"><i class="ti ti-plug-connected"></i></div><div class="m-label">Active Connections</div><div class="m-val" id="m-conns">—</div><div class="m-sub"><span class="dot dg pulse"></span> WebSocket Live · legacy XHTTP retained</div></div>
-    <div class="metric"><div class="m-icon"><i class="ti ti-transfer"></i></div><div class="m-label">Total Traffic</div><div class="m-val" id="m-traffic">—<span class="m-unit">MB</span></div><div class="m-sub">Since startup</div></div>
-    <div class="metric suc"><div class="m-icon suc"><i class="ti ti-link"></i></div><div class="m-label">Active User Profiles</div><div class="m-val" id="m-alinks">—</div><div class="m-sub" id="m-lsub">of total</div></div>
-    <div class="metric pur"><div class="m-icon pur"><i class="ti ti-users"></i></div><div class="m-label">Users</div><div class="m-val" id="m-subs">—</div><div class="m-sub">Accounts</div></div>
-  </div>
-  <div class="card sys-card" id="sys-card">
-    <div class="card-title"><i class="ti ti-cpu"></i> Server Resources <span class="ml-auto badge bg-blue" id="sys-meta">—</span></div>
-    <div class="sys-grid">
-      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-cpu"></i> CPU</span><span class="sys-v" id="sys-cpu">—</span></div><div class="spbar"><div class="spfill" id="sys-cpu-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-cpu-sub">—</div></div>
-      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-device-desktop-analytics"></i> RAM</span><span class="sys-v" id="sys-ram">—</span></div><div class="spbar"><div class="spfill" id="sys-ram-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-ram-sub">—</div></div>
-      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-database"></i> Disk</span><span class="sys-v" id="sys-disk">—</span></div><div class="spbar"><div class="spfill" id="sys-disk-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-disk-sub">—</div></div>
-      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-arrows-up-down"></i> Network</span></div><div class="sys-net"><span><i class="ti ti-arrow-down"></i> <small>Down</small> <b id="sys-rx">—</b></span><span><i class="ti ti-arrow-up"></i> <small>Up</small> <b id="sys-tx">—</b></span></div><div class="sys-sub" id="sys-net-sub">—</div></div>
-    </div>
-  </div>
-  <div class="vless-box">
-    <div class="vl-header">
-      <div class="vl-title"><i class="ti ti-link"></i> Default Client Link (Unlimited)</div>
-      <span class="badge bg-blue"><span class="dot db"></span> TLS 443 · WS</span>
-    </div>
-    <div class="vl-code" id="default-client-main">Loading...</div>
-    <div class="vl-actions">
-      <button class="btn btn-p" onclick="cpText('default-client-main')"><i class="ti ti-copy"></i> Copy</button>
-      <button class="btn btn-g" onclick="qrFor('default-client-main')"><i class="ti ti-qrcode"></i> QR</button>
-      <button class="btn btn-o" onclick="navTo('users')"><i class="ti ti-user-plus"></i> Add User</button>
-      
-    </div>
-  </div>
-  <div class="g3">
-    <div class="card"><div class="card-title"><i class="ti ti-chart-area"></i> Hourly Traffic (MB)</div><div class="ch"><canvas id="ch1"></canvas></div></div>
-    <div class="card"><div class="card-title"><i class="ti ti-chart-donut"></i> Distribution</div><div class="ch-sm"><canvas id="ch2"></canvas></div></div>
-  </div>
-  <div class="g2">
-    <div class="card">
-      <div class="card-title"><i class="ti ti-activity"></i> Service Status</div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-shield-check"></i> Per-user Protocol Credentials</span><span class="sr-v" style="color:var(--green-t)">● Active · strict</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-circle-check"></i> WebSocket Inbound Relays</span><span class="sr-v" style="color:var(--green-t)">● Active · 4 protocols</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-bolt"></i> Legacy XHTTP Compatibility</span><span class="sr-v" style="color:var(--green-t)">● Retained for old profiles</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-rss"></i> Unified User Subscriptions</span><span class="sr-v" style="color:var(--green-t)">● One URL per User</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-rss"></i> Subscription API</span><span class="sr-v" style="color:var(--green-t)">● Active</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-clock"></i> Uptime</span><span class="sr-v" id="uptime-inline">—</span></div>
-      <div class="sr" style="flex-direction:column;align-items:flex-start;gap:4px">
-        <div style="width:100%;display:flex;justify-content:space-between"><span class="sr-k"><i class="ti ti-gauge"></i> Relative Load</span><span class="sr-v" id="bw-pct">—%</span></div>
-        <div class="spbar" style="width:100%"><div class="spfill" id="bw-bar" style="width:0%"></div></div>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-title"><i class="ti ti-list"></i> Configuration Summary <span class="ml-auto badge bg-blue" id="lsummary-badge">0</span></div>
-      <div id="lsummary">—</div>
-    </div>
-  </div>
-  </div>
-  <div class="tabpane" data-tabgroup="ov" data-tab="traffic">
-  <div class="traf-hero">
-    <div class="traf-main-stat">
-      <div class="traf-main-label"><i class="ti ti-database"></i> Total traffic usage</div>
-      <div class="traf-main-val" id="t-traffic">—<span>MB</span></div>
-      <div class="traf-trend up" id="t-trend"><i class="ti ti-trending-up"></i> <span id="t-trend-val">—</span></div>
-    </div>
-    <div class="traf-mini">
-      <div class="traf-mini-top"><div class="traf-mini-icon"><i class="ti ti-arrow-up-right"></i></div><span class="traf-mini-label">Hourly average</span></div>
-      <div><div class="traf-mini-val" id="t-avg">—</div><div class="traf-mini-sub">MB per hour</div></div>
-    </div>
-    <div class="traf-mini">
-      <div class="traf-mini-top"><div class="traf-mini-icon pk"><i class="ti ti-chart-bar"></i></div><span class="traf-mini-label">Usage peak</span></div>
-      <div><div class="traf-mini-val" id="t-peak">—</div><div class="traf-mini-sub" id="t-peak-time">Peak hour</div></div>
-    </div>
-    <div class="traf-mini">
-      <div class="traf-mini-top"><div class="traf-mini-icon lo"><i class="ti ti-clock-hour-4"></i></div><span class="traf-mini-label">Lowest usage</span></div>
-      <div><div class="traf-mini-val" id="t-low">—</div><div class="traf-mini-sub">MB per hour</div></div>
-    </div>
-  </div>
-
-  <div class="traf-chart-card">
-    <div class="traf-chart-head">
-      <div>
-        <div class="traf-chart-title"><i class="ti ti-activity"></i> Traffic usage trend</div>
-        <div class="traf-chart-sub">Based on megabytes per hour</div>
-      </div>
-      <div class="traf-legend">
-        <div class="traf-legend-item"><span class="traf-legend-dot" style="background:var(--accent)"></span> Usage</div>
-        <div class="traf-legend-item"><span class="traf-legend-dot" style="background:var(--amber)"></span> Average</div>
-      </div>
-    </div>
-    <div class="traf-chart-body"><canvas id="ch3"></canvas></div>
-  </div>
-  </div>
-  <div class="dash-footer">
-    <span class="df-text">OMID-IRAN PANEL v3.0.0 · OMID Network</span>
-    
-    
-  </div>
-</section>
-<section class="pg" id="pg-inbounds">
-  <div class="topbar">
-    <div>
-      <div class="tb-title"><i class="ti ti-network"></i> Inbounds</div>
-      <div class="tb-sub">Four fixed WebSocket profiles · system managed · read only</div>
-    </div>
-    <div class="tb-right"><span class="badge bg-blue" id="inbounds-pg-cnt">4 Inbounds</span></div>
-  </div>
-  <div class="inbounds-intro">
-    <i class="ti ti-shield-check"></i>
-    <div>
-      <strong>Protected Inbound Profiles</strong>
-      <span>These four profiles are pre-created and managed by the system. They cannot be created, renamed, edited, disabled or deleted here. Choose one or more of them when creating a user.</span>
-    </div>
-  </div>
-  <div class="inbounds-directory" id="inbounds-grid"></div>
-  <div class="empty" id="inbounds-empty" style="display:none"><i class="ti ti-network-off"></i><p>Built-in Inbounds are being initialized</p></div>
-</section>
-<section class="pg" id="pg-users">
-  <div class="topbar">
-    <div><div class="tb-title"><i class="ti ti-users"></i> Users</div><div class="tb-sub">Create one logical user with one or more of the four fixed Inbound profiles</div></div>
-    <div class="tb-right"><span class="badge bg-blue" id="links-pg-cnt">0 Users</span></div>
-  </div>
+<div class="modal-bg" id="modal-create-user" onclick="if(event.target===this)closeModal('modal-create-user')">
+  <div class="modal modal-user-create" role="dialog" aria-modal="true" aria-labelledby="create-user-modal-title">
+    <button class="modal-close" type="button" aria-label="Close dialog" onclick="closeModal('modal-create-user')"><i class="ti ti-x"></i></button>
   <div class="create-panel">
     <div class="cp-head">
       <div class="cp-head-icon"><i class="ti ti-square-rounded-plus"></i></div>
       <div class="cp-head-text">
-        <div class="cp-head-title">Add User</div>
+        <div class="cp-head-title" id="create-user-modal-title">Add User</div>
         <div class="cp-head-sub">Choose one or more built-in Inbounds, then set the user limits</div>
       </div>
     </div>
@@ -866,6 +696,231 @@ __DASHBOARD_CSS__
         <div class="cp-footer-note"><i class="ti ti-shield-check"></i> Leave Client UUID blank for secure automatic generation. Protocol credentials are created consistently for all selected Inbounds.</div>
         <button class="cp-submit-btn" id="nl-create-submit" onclick="createLink()"><i class="ti ti-user-plus"></i> Add User</button>
       </div>
+    </div>
+  </div>
+
+  </div>
+</div>
+
+<div class="modal-bg" id="modal-edit-link">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-edit-link')"><i class="ti ti-x"></i></button>
+    <div class="modal-title"><i class="ti ti-edit"></i> Edit User</div>
+    <input type="hidden" id="el-uuid">
+    <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Client ID (Xray custom ID)</label><input class="fi cp-mono-input" id="el-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. Telegram-ID-IRAN5090" style="width:100%"><small class="cp-field-note">1–30 UTF-8 bytes or a standard UUID. Leave empty to generate a new ID.</small></div>
+    <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
+    <div class="fg user-editor-inbounds" style="margin-bottom:15px">
+      <label>Assigned Inbounds</label>
+      <label class="user-inbound-choice user-inbound-select-all"><input type="checkbox" id="el-select-all" onchange="toggleEditInboundSelectAll(this.checked)"><span><i class="ti ti-checkbox"></i> Select All Inbounds</span></label>
+      <div class="user-inbounds-picker" id="el-inbounds-list">
+        <div class="user-inbound-loading">Loading Inbounds…</div>
+      </div>
+      <div class="cp-mini-hint">Select the profiles this User should receive. At least one Inbound must remain assigned.</div>
+    </div>
+    <div class="form-row" style="margin-bottom:13px">
+      <div class="fg" style="flex:1"><label>Quota (0 = Unlimited)</label><input class="fi" id="el-val" type="number" min="0" step="0.1" style="width:100%"></div>
+      <div class="fg"><label>Unit</label><select class="fs" id="el-unit"><option value="GB">GB</option><option value="MB">MB</option></select></div>
+    </div>
+    <div class="fg" style="margin-bottom:13px"><label>Expiry days (0 = unlimited, -1 = keep current)</label><input class="fi" id="el-exp" type="number" min="-1" step="1" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Note</label><input class="fi" id="el-note" style="width:100%"></div>
+    <div class="form-row" style="margin-bottom:16px">
+      <div class="fg" style="flex:1"><label>IP Limit (0 = Unlimited)</label><input class="fi" id="el-iplimit" type="number" min="0" step="1" style="width:100%"></div>
+      <div class="fg" style="flex:1"><label>Speed Limit (0 = Unlimited)</label><input class="fi" id="el-speed" type="number" min="0" step="0.5" style="width:100%"></div>
+      <div class="fg"><label>Unit</label><select class="fs" id="el-speed-unit"><option value="MBIT">Mbps</option><option value="KB">KB/s</option><option value="MB">MB/s</option></select></div>
+    </div>
+    <div class="cl"><i class="ti ti-lock"></i><span>Inbound protocol, TLS, public path and port are system-managed. This editor changes the User account only.</span></div>
+    <div class="cl"><i class="ti ti-info-circle"></i><span>Expiry -1 keeps the current expiry, 0 means unlimited. Quota 0 means unlimited traffic.</span></div>
+    <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-o" onclick="closeModal('modal-edit-link')">Cancel</button>
+      <button class="btn btn-p" onclick="saveEditLink()"><i class="ti ti-check"></i> Save Changes</button>
+    </div>
+  </div>
+</div>
+<div class="mob-top">
+  <div class="ml">
+    <div class="mob-logo"><img src="data:image/png;base64,__LOGO_B64__" alt="OMID"></div>
+    <div class="mob-brand-copy"><span class="mob-title">OMID-IRAN PANEL</span><span class="mob-subtitle">Free For All · v3.0.0</span></div>
+  </div>
+  <div class="mob-right">
+    <span class="top-status"><span class="dot dg pulse"></span> SYSTEM ONLINE</span>
+    <button class="lang-btn" onclick="toggleUiLang()" id="lang-btn">FA / EN</button>
+    <button class="theme-mob" id="theme-mob-btn" onclick="toggleTheme()"><i class="ti ti-sun" id="theme-mob-icon"></i></button>
+    <button class="menu-btn" id="open-sb"><i class="ti ti-menu-2"></i></button>
+  </div>
+</div>
+<div class="overlay" id="overlay"></div>
+<aside class="sidebar" id="sb">
+  <button class="sb-close" id="close-sb"><i class="ti ti-x"></i></button>
+  <div class="logo">
+    <div class="logo-img"><img src="data:image/png;base64,__LOGO_B64__" alt="OMID"></div>
+    <div><div class="logo-name">OMID-IRAN PANEL</div><div class="logo-sub">Free For All · v3.0.0</div><div class="logo-meta">OMID NETWORK NODE</div></div>
+  </div>
+  <div class="side-telemetry">
+    <div class="telemetry-head"><span>CORE TELEMETRY</span><span class="telemetry-led"></span></div>
+    <div class="telemetry-grid">
+      <div><span>NODE</span><b>OMID-01</b></div>
+      <div><span>ENGINE</span><b>Xray Core · 4 WS profiles</b></div>
+    </div>
+  </div>
+  <div class="nav-wrap">
+    <div class="nav-sec"><span class="nav-sec-label">PANEL</span></div>
+    <div class="nav-it on" data-pg="overview"><i class="ti ti-layout-dashboard"></i><span class="nav-label">Dashboard</span></div>
+    <div class="nav-it" data-pg="inbounds"><i class="ti ti-network"></i><span class="nav-label">Inbounds</span></div>
+    <div class="nav-it" data-pg="users"><i class="ti ti-users"></i><span class="nav-label">Users</span></div>
+    <div class="nav-it" data-pg="connections"><i class="ti ti-plug-connected"></i><span class="nav-label">Connections</span></div>
+    <div class="nav-sec"><span class="nav-sec-label">SYSTEM</span></div>
+    <div class="nav-it" data-pg="logs"><i class="ti ti-history"></i><span class="nav-label">Logs</span></div>
+    <div class="nav-it" data-pg="telegram"><i class="ti ti-brand-telegram"></i><span class="nav-label">Telegram</span></div>
+    <div class="nav-it" data-pg="settings"><i class="ti ti-settings"></i><span class="nav-label">Settings</span></div>
+    <div class="nav-it" data-pg="support"><i class="ti ti-headset"></i><span class="nav-label">Support</span></div>
+  </div>
+  <div class="sb-foot">
+    <button class="side-lang" onclick="toggleUiLang()"><i class="ti ti-language"></i><span id="side-lang-label" data-i18n-fixed="true">FA / EN · Bilingual</span></button>
+    <button class="theme-btn" onclick="toggleTheme()"><i class="ti ti-moon" id="theme-icon"></i> <span id="theme-label" data-i18n-fixed="true">Light Mode</span></button>
+    <button class="logout-btn" id="logout-btn"><i class="ti ti-logout"></i> Logout</button>
+  </div>
+</aside>
+<main class="main">
+<section class="pg on" id="pg-overview">
+  <div class="topbar">
+    <div><div class="tb-title"><i class="ti ti-layout-dashboard"></i> Dashboard</div><div class="tb-sub" id="last-upd">Loading...</div></div>
+    <div class="tb-right">
+      <span class="badge bg-purple server-ip-badge" id="server-ip-badge" title="Server IP">
+        <span class="server-ip-flag-wrap" id="server-ip-flag-wrap">
+          <img id="server-ip-flag" class="server-ip-flag" alt="" title="Server IP" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+        </span>
+        <span id="server-ip-text">…</span>
+      </span>
+      <span class="badge bg-green"><span class="dot dg pulse"></span> Active</span>
+      <span class="badge bg-blue" id="uptime-badge">—</span>
+      <button class="btn btn-p btn-sm" onclick="refreshAll()"><i class="ti ti-refresh"></i> Refresh</button>
+    </div>
+  </div>
+  <div class="tabbar" data-tabgroup="ov">
+    <button class="tab-btn on" data-tab="main" onclick="pgTab('ov','main')"><i class="ti ti-layout-dashboard"></i> Overview</button>
+    <button class="tab-btn" data-tab="traffic" onclick="pgTab('ov','traffic')"><i class="ti ti-chart-area"></i> Traffic Details</button>
+  </div>
+  <div class="tabpane on" data-tabgroup="ov" data-tab="main">
+  <div class="metrics">
+    <div class="metric"><div class="m-icon"><i class="ti ti-plug-connected"></i></div><div class="m-label">Active Connections</div><div class="m-val" id="m-conns">—</div><div class="m-sub"><span class="dot dg pulse"></span> WebSocket Live · legacy XHTTP retained</div></div>
+    <div class="metric"><div class="m-icon"><i class="ti ti-transfer"></i></div><div class="m-label">Total Traffic</div><div class="m-val" id="m-traffic">—<span class="m-unit">MB</span></div><div class="m-sub">Since startup</div></div>
+    <div class="metric suc"><div class="m-icon suc"><i class="ti ti-link"></i></div><div class="m-label">Active User Profiles</div><div class="m-val" id="m-alinks">—</div><div class="m-sub" id="m-lsub">of total</div></div>
+    <div class="metric pur"><div class="m-icon pur"><i class="ti ti-users"></i></div><div class="m-label">Users</div><div class="m-val" id="m-subs">—</div><div class="m-sub">Accounts</div></div>
+  </div>
+  <div class="card sys-card" id="sys-card">
+    <div class="card-title"><i class="ti ti-cpu"></i> Server Resources <span class="ml-auto badge bg-blue" id="sys-meta">—</span></div>
+    <div class="sys-grid">
+      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-cpu"></i> CPU</span><span class="sys-v" id="sys-cpu">—</span></div><div class="spbar"><div class="spfill" id="sys-cpu-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-cpu-sub">—</div></div>
+      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-device-desktop-analytics"></i> RAM</span><span class="sys-v" id="sys-ram">—</span></div><div class="spbar"><div class="spfill" id="sys-ram-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-ram-sub">—</div></div>
+      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-database"></i> Disk</span><span class="sys-v" id="sys-disk">—</span></div><div class="spbar"><div class="spfill" id="sys-disk-bar" style="width:0%"></div></div><div class="sys-sub" id="sys-disk-sub">—</div></div>
+      <div class="sys-tile"><div class="sys-top"><span class="sys-k"><i class="ti ti-arrows-up-down"></i> Network</span></div><div class="sys-net"><span><i class="ti ti-arrow-down"></i> <small>Down</small> <b id="sys-rx">—</b></span><span><i class="ti ti-arrow-up"></i> <small>Up</small> <b id="sys-tx">—</b></span></div><div class="sys-sub" id="sys-net-sub">—</div></div>
+    </div>
+  </div>
+  <div class="vless-box">
+    <div class="vl-header">
+      <div class="vl-title"><i class="ti ti-link"></i> Default Client Link (Unlimited)</div>
+      <span class="badge bg-blue"><span class="dot db"></span> TLS 443 · WS</span>
+    </div>
+    <div class="vl-code" id="default-client-main">Loading...</div>
+    <div class="vl-actions">
+      <button class="btn btn-p" onclick="cpText('default-client-main')"><i class="ti ti-copy"></i> Copy</button>
+      <button class="btn btn-g" onclick="qrFor('default-client-main')"><i class="ti ti-qrcode"></i> QR</button>
+      <button class="btn btn-o" onclick="navTo('users');openCreateUser()"><i class="ti ti-user-plus"></i> Add User</button>
+      
+    </div>
+  </div>
+  <div class="g3">
+    <div class="card"><div class="card-title"><i class="ti ti-chart-area"></i> Hourly Traffic (MB)</div><div class="ch"><canvas id="ch1"></canvas></div></div>
+    <div class="card"><div class="card-title"><i class="ti ti-chart-donut"></i> Distribution</div><div class="ch-sm"><canvas id="ch2"></canvas></div></div>
+  </div>
+  <div class="g2">
+    <div class="card">
+      <div class="card-title"><i class="ti ti-activity"></i> Service Status</div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-shield-check"></i> Per-user Protocol Credentials</span><span class="sr-v" style="color:var(--green-t)">● Active · strict</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-circle-check"></i> WebSocket Inbound Relays</span><span class="sr-v" style="color:var(--green-t)">● Active · 4 protocols</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-bolt"></i> Legacy XHTTP Compatibility</span><span class="sr-v" style="color:var(--green-t)">● Retained for old profiles</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-rss"></i> Unified User Subscriptions</span><span class="sr-v" style="color:var(--green-t)">● One URL per User</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-rss"></i> Subscription API</span><span class="sr-v" style="color:var(--green-t)">● Active</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-clock"></i> Uptime</span><span class="sr-v" id="uptime-inline">—</span></div>
+      <div class="sr" style="flex-direction:column;align-items:flex-start;gap:4px">
+        <div style="width:100%;display:flex;justify-content:space-between"><span class="sr-k"><i class="ti ti-gauge"></i> Relative Load</span><span class="sr-v" id="bw-pct">—%</span></div>
+        <div class="spbar" style="width:100%"><div class="spfill" id="bw-bar" style="width:0%"></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title"><i class="ti ti-list"></i> Configuration Summary <span class="ml-auto badge bg-blue" id="lsummary-badge">0</span></div>
+      <div id="lsummary">—</div>
+    </div>
+  </div>
+  </div>
+  <div class="tabpane" data-tabgroup="ov" data-tab="traffic">
+  <div class="traf-hero">
+    <div class="traf-main-stat">
+      <div class="traf-main-label"><i class="ti ti-database"></i> Total traffic usage</div>
+      <div class="traf-main-val" id="t-traffic">—<span>MB</span></div>
+      <div class="traf-trend up" id="t-trend"><i class="ti ti-trending-up"></i> <span id="t-trend-val">—</span></div>
+    </div>
+    <div class="traf-mini">
+      <div class="traf-mini-top"><div class="traf-mini-icon"><i class="ti ti-arrow-up-right"></i></div><span class="traf-mini-label">Hourly average</span></div>
+      <div><div class="traf-mini-val" id="t-avg">—</div><div class="traf-mini-sub">MB per hour</div></div>
+    </div>
+    <div class="traf-mini">
+      <div class="traf-mini-top"><div class="traf-mini-icon pk"><i class="ti ti-chart-bar"></i></div><span class="traf-mini-label">Usage peak</span></div>
+      <div><div class="traf-mini-val" id="t-peak">—</div><div class="traf-mini-sub" id="t-peak-time">Peak hour</div></div>
+    </div>
+    <div class="traf-mini">
+      <div class="traf-mini-top"><div class="traf-mini-icon lo"><i class="ti ti-clock-hour-4"></i></div><span class="traf-mini-label">Lowest usage</span></div>
+      <div><div class="traf-mini-val" id="t-low">—</div><div class="traf-mini-sub">MB per hour</div></div>
+    </div>
+  </div>
+
+  <div class="traf-chart-card">
+    <div class="traf-chart-head">
+      <div>
+        <div class="traf-chart-title"><i class="ti ti-activity"></i> Traffic usage trend</div>
+        <div class="traf-chart-sub">Based on megabytes per hour</div>
+      </div>
+      <div class="traf-legend">
+        <div class="traf-legend-item"><span class="traf-legend-dot" style="background:var(--accent)"></span> Usage</div>
+        <div class="traf-legend-item"><span class="traf-legend-dot" style="background:var(--amber)"></span> Average</div>
+      </div>
+    </div>
+    <div class="traf-chart-body"><canvas id="ch3"></canvas></div>
+  </div>
+  </div>
+  <div class="dash-footer">
+    <span class="df-text">OMID-IRAN PANEL v3.0.0 · OMID Network</span>
+    
+    
+  </div>
+</section>
+<section class="pg" id="pg-inbounds">
+  <div class="topbar">
+    <div>
+      <div class="tb-title"><i class="ti ti-network"></i> Inbounds</div>
+      <div class="tb-sub">Four fixed WebSocket profiles · system managed · read only</div>
+    </div>
+    <div class="tb-right"><span class="badge bg-blue" id="inbounds-pg-cnt">4 Inbounds</span></div>
+  </div>
+  <div class="inbounds-intro">
+    <i class="ti ti-shield-check"></i>
+    <div>
+      <strong>Protected Inbound Profiles</strong>
+      <span>These four profiles are pre-created and managed by the system. They cannot be created, renamed, edited, disabled or deleted here. Choose one or more of them when creating a user.</span>
+    </div>
+  </div>
+  <div class="inbounds-directory" id="inbounds-grid"></div>
+  <div class="empty" id="inbounds-empty" style="display:none"><i class="ti ti-network-off"></i><p>Built-in Inbounds are being initialized</p></div>
+</section>
+<section class="pg" id="pg-users">
+  <div class="topbar">
+    <div><div class="tb-title"><i class="ti ti-users"></i> Users</div><div class="tb-sub">Create one logical user with one or more of the four fixed Inbound profiles</div></div>
+    <div class="tb-right">
+      <span class="badge bg-blue" id="links-pg-cnt">0 Users</span>
+      <button class="btn-add-user" id="users-add-user-btn" type="button" onclick="openCreateUser()">
+        <i class="ti ti-user-plus"></i><span>Add User</span>
+      </button>
     </div>
   </div>
   <div class="cfg-grid" id="links-grid"></div>
@@ -1303,6 +1358,10 @@ Object.assign(OMID_EN_TO_FA, {
   'hours':'ساعت',
   'errors':'خطا',
   'Error':'خطا',
+  'Inbound':'اینباند',
+  'Inbounds':'اینباندها',
+  'Inbound(s)':'اینباندها',
+  '4 Inbounds':'۴ اینباند',
   'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود'
 });
 
@@ -1495,13 +1554,13 @@ function protoBadge(p){
     'vless-ws':['VLESS · WS','pc-ws'],
     'vless-xhttp-packet-up':['VLESS · XHTTP · packet-up','pc-xhttp'],
     'vless-xhttp-stream-up':['VLESS · XHTTP · stream-up','pc-xhttp'],
-    'vmess-ws':['VMess · WS','pc-ws'],
+    'vmess-ws':['VMess · WS','pc-vmess'],
     'vmess-xhttp-packet-up':['VMess · XHTTP · packet-up','pc-xhttp'],
     'vmess-xhttp-stream-up':['VMess · XHTTP · stream-up','pc-xhttp'],
     'trojan-ws':['Trojan · WS','pc-trojan'],
     'trojan-xhttp-packet-up':['Trojan · XHTTP · packet-up','pc-xhttp'],
     'trojan-xhttp-stream-up':['Trojan · XHTTP · stream-up','pc-xhttp'],
-    'shadowsocks-ws':['Shadowsocks · WS','pc-ws']
+    'shadowsocks-ws':['Shadowsocks · WS','pc-shadowsocks']
   };
   const aliases={vless:'vless-ws',vmess:'vmess-ws',trojan:'trojan-ws',shadowsocks:'shadowsocks-ws'};
   const v=m[p]||m[aliases[p]]||[String(p||'Unknown protocol'),'pc-ws'];
@@ -1614,6 +1673,7 @@ function setFx(m){if(window.omidSetFx){window.omidSetFx(m);syncFx();toast('Effec
 document.querySelectorAll('.nav-it').forEach(el=>el.addEventListener('click',()=>navTo(el.dataset.pg)));
 function openModal(id){document.getElementById(id).classList.add('open')}
 function closeModal(id){document.getElementById(id).classList.remove('open')}
+function openCreateUser(){openModal('modal-create-user');applyUiLang();setTimeout(()=>document.getElementById('nl-label')?.focus(),100)}
 let prevTraf=0,ch1,ch2,ch3;
 async function fetchStats(){
   try{
@@ -2062,6 +2122,7 @@ async function createLink(){
         chip.classList.toggle('active',(chip.getAttribute('onclick')||'').includes(handler));
       });
     });
+    closeModal('modal-create-user');
     toast('User created with '+(d.profile_count||inbound_ids.length)+' Inbound profile(s) ✓','ok');
     await loadLinks();await loadInbounds();
   }catch(e){toast(e.message||'Creation failed','err')}
@@ -2612,7 +2673,7 @@ function initCharts(){
     type:'doughnut',
     data:{labels:['VLESS · WS','VMess · WS','Trojan · WS','Shadowsocks · WS'],datasets:[{
       data:[0,0,0,0],
-      backgroundColor:['#3B82F6','#06B6D4','#F59E0B','#10B981'],
+      backgroundColor:['#3B82F6','#A78BFA','#F87171','#2DD4BF'],
       borderColor:'transparent',
       borderWidth:0,hoverOffset:8,borderRadius:4,spacing:3
     }]},
