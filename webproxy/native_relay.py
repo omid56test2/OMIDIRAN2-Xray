@@ -327,6 +327,7 @@ class StreamState:
     window_event: asyncio.Event = field(default_factory=asyncio.Event)
     drain_task: asyncio.Task | None = None
     reader_task: asyncio.Task | None = None
+    handshake_task: asyncio.Task | None = None
     closed: bool = False
 
 
@@ -412,6 +413,7 @@ class RelaySession:
                 stream = StreamState(stream_id=stream_id)
                 self.streams[stream_id] = stream
                 stream.drain_task = asyncio.create_task(self._drain_uplink(stream))
+                stream.handshake_task = asyncio.create_task(self._expire_uninitialised_stream(stream))
                 continue
 
             stream = self.streams.get(stream_id)
@@ -475,6 +477,15 @@ class RelaySession:
             await self.shutdown("unknown_frame_type")
             return
 
+    async def _expire_uninitialised_stream(self, stream: StreamState) -> None:
+        """Close OPEN streams that never finish their 64-byte MTProxy handshake."""
+        try:
+            await asyncio.sleep(HANDSHAKE_TIMEOUT_SECONDS)
+            if not self.closed and not stream.closed and stream.writer is None:
+                await self._close_stream(stream.stream_id, notify=True)
+        except asyncio.CancelledError:
+            raise
+
     async def _drain_uplink(self, stream: StreamState) -> None:
         try:
             while not self.closed and not stream.closed:
@@ -526,6 +537,10 @@ class RelaySession:
             stream.handshake.clear()
             await self._grant_receive_window(stream, 64)
             stream.reader_task = asyncio.create_task(self._read_backend(stream))
+            handshake_task = stream.handshake_task
+            stream.handshake_task = None
+            if handshake_task is not None and handshake_task is not asyncio.current_task():
+                handshake_task.cancel()
             if not remainder:
                 return
             payload = remainder
@@ -611,7 +626,7 @@ class RelaySession:
         stream.drain_event.set()
         stream.window_event.set()
         current = asyncio.current_task()
-        for task in (stream.drain_task, stream.reader_task):
+        for task in (stream.drain_task, stream.reader_task, stream.handshake_task):
             if task is not None and task is not current and not task.done():
                 task.cancel()
         discarded = sum(len(item) for item in stream.queue)
