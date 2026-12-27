@@ -8,6 +8,14 @@ This preview is for checking the dashboard and account-management UI on the deve
 - Python 3.11 or newer (Python 3.11 is recommended), with the Python Launcher or python on PATH.
 - PowerShell and internet access for the first Python dependency installation.
 
+Install Python 3.11 if no runtime is available:
+
+~~~powershell
+winget install -e --id Python.Python.3.11
+~~~
+
+Close and reopen PowerShell after installation. Verify with `py -3.11 --version`.
+
 ## Start
 
 Open PowerShell in the repository root and run:

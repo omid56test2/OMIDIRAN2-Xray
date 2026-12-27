@@ -19,6 +19,14 @@ The Groups management page is not part of the current dashboard. Legacy group da
 
 Requirements: Windows 10/11, Python 3.11 or newer, PowerShell and internet access for the first dependency installation.
 
+Install Python 3.11 if it is missing:
+
+~~~powershell
+winget install -e --id Python.Python.3.11
+~~~
+
+After installation, close and reopen PowerShell. You can verify it with `py -3.11 --version`.
+
 From the repository root:
 
 ~~~powershell

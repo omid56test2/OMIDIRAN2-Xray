@@ -62,33 +62,64 @@ if (Test-Path $PidFile) {
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
 }
 
-# Locate Python 3.11 or newer. Python 3.11 is recommended for this pinned dependency set.
+# Locate Python 3.11 or newer without allowing a missing py.exe runtime to abort the script.
+function Get-PythonVersionOutput([string]$Executable, [string[]]$PrefixArgs) {
+    $SavedErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $Output = & $Executable @PrefixArgs --version 2>$null
+        $ExitCode = $LASTEXITCODE
+        if ($ExitCode -eq 0) {
+            return (($Output | Out-String).Trim())
+        }
+    } catch {
+        # A launcher can exist even when no Python runtime is installed.
+    } finally {
+        $ErrorActionPreference = $SavedErrorActionPreference
+    }
+    return $null
+}
+
 $PythonCommand = $null
 $PythonPrefixArgs = @()
-if (Get-Command py -ErrorAction SilentlyContinue) {
-    $PythonCommand = "py"
-    $PythonPrefixArgs = @("-3.11")
-    & $PythonCommand @PythonPrefixArgs --version *> $null
-    if ($LASTEXITCODE -ne 0) {
-        $PythonPrefixArgs = @("-3")
-        & $PythonCommand @PythonPrefixArgs --version *> $null
+$PythonVersionText = $null
+$PyLauncher = Get-Command py -ErrorAction SilentlyContinue
+if ($PyLauncher) {
+    foreach ($CandidateArgs in @(@("-3.11"), @("-3"))) {
+        $CandidateVersion = Get-PythonVersionOutput -Executable $PyLauncher.Source -PrefixArgs $CandidateArgs
+        if ($CandidateVersion -match "Python\s+(\d+)\.(\d+)") {
+            if ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
+                $PythonCommand = $PyLauncher.Source
+                $PythonPrefixArgs = $CandidateArgs
+                $PythonVersionText = $CandidateVersion
+                break
+            }
+        }
     }
 }
-if (-not $PythonCommand -or $LASTEXITCODE -ne 0) {
-    $PythonInfo = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $PythonInfo) {
-        throw "Python 3.11+ was not found. Install Python 3.11 for Windows, enable Add Python to PATH, then reopen PowerShell. Docker is not required."
+
+if (-not $PythonVersionText) {
+    foreach ($CommandName in @("python", "python3", "python3.11")) {
+        $PythonInfo = Get-Command $CommandName -ErrorAction SilentlyContinue
+        if (-not $PythonInfo) { continue }
+        $CandidateVersion = Get-PythonVersionOutput -Executable $PythonInfo.Source -PrefixArgs @()
+        if ($CandidateVersion -match "Python\s+(\d+)\.(\d+)") {
+            if ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
+                $PythonCommand = $PythonInfo.Source
+                $PythonPrefixArgs = @()
+                $PythonVersionText = $CandidateVersion
+                break
+            }
+        }
     }
-    $PythonCommand = $PythonInfo.Source
-    $PythonPrefixArgs = @()
-    & $PythonCommand --version *> $null
-    if ($LASTEXITCODE -ne 0) { throw "Python was found but could not be started. Repair the Python installation and reopen PowerShell." }
 }
-$PythonVersionText = (& $PythonCommand @PythonPrefixArgs --version 2>&1 | Out-String).Trim()
-if ($PythonVersionText -notmatch "Python\s+(\d+)\.(\d+)") { throw "Could not determine Python version: $PythonVersionText" }
-$PythonMajor = [int]$Matches[1]
-$PythonMinor = [int]$Matches[2]
-if ($PythonMajor -ne 3 -or $PythonMinor -lt 11) { throw "Python 3.11 or newer is required. Detected: $PythonVersionText" }
+
+if (-not $PythonVersionText) {
+    Write-Host "Python 3.11 or newer was not found." -ForegroundColor Yellow
+    Write-Host "Install it with this command, then close and reopen PowerShell:" -ForegroundColor Yellow
+    Write-Host "  winget install -e --id Python.Python.3.11" -ForegroundColor Cyan
+    throw "Python 3.11+ runtime is missing. Docker is not required; install Python and rerun this script."
+}
 Write-Host "Using $PythonVersionText" -ForegroundColor Cyan
 
 if (-not (Test-Path $VenvPython)) {
