@@ -73,14 +73,25 @@ class InboundRegistryTests(unittest.TestCase):
         self.assertEqual(record["transport"], "ws")
         self.assertEqual(record["runtime_mode"], "xray-core")
 
-        xhttp = create_inbound_record({
-            "remark": "XHTTP",
-            "protocol": "vless-xhttp-packet-up",
+        shadowsocks = create_inbound_record({
+            "remark": "Main Shadowsocks",
+            "protocol": "shadowsocks-ws",
             "port": 443,
             "security": "tls",
         })
-        self.assertEqual(xhttp["runtime_mode"], "existing-relay")
+        self.assertEqual(shadowsocks["runtime_mode"], "xray-core")
+        self.assertEqual(shadowsocks["ss_method"], "aes-256-gcm")
+        self.assertTrue(shadowsocks["ss_master_password"])
 
+        # Legacy XHTTP is still recognized for state migration, but is no
+        # longer offered as a selectable new Inbound.
+        with self.assertRaises(ValueError):
+            create_inbound_record({
+                "remark": "XHTTP",
+                "protocol": "vless-xhttp-packet-up",
+                "port": 443,
+                "security": "tls",
+            })
         with self.assertRaises(ValueError):
             create_inbound_record({"remark": "bad", "protocol": "vless-httpupgrade", "port": 443})
         with self.assertRaises(ValueError):
