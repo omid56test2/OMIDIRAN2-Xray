@@ -46,7 +46,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
             "copyWebProxyLink",
             "openWebProxyLink",
             "webproxy_enabled",
-            "webProxySelected!==currentWebProxy",
+            "webproxy_enabled:webProxySelected",
             "/webproxy",
         ):
             self.assertIn(marker, DASHBOARD_HTML)
@@ -54,6 +54,8 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("user-webproxy-action", DASHBOARD_HTML)
         self.assertIn("const inbound_ids=selectedInboundIds.filter(id=>id!==TELEGRAM_WEBPROXY_INBOUND_ID)", DASHBOARD_HTML)
         self.assertIn("const selectedIds=allSelectedIds.filter(id=>id!==TELEGRAM_WEBPROXY_INBOUND_ID)", DASHBOARD_HTML)
+        self.assertNotIn("webProxySelected!==currentWebProxy", DASHBOARD_HTML)
+        self.assertNotIn("webResponse=await authF('/api/users/'", DASHBOARD_HTML)
         self.assertIn("window.open(currentWebProxyLink,'_blank','noopener,noreferrer')", DASHBOARD_HTML)
         self.assertIn("This link contains a private, user-specific proxy secret", DASHBOARD_HTML)
         self.assertIn('"Internal relay port":"پورت داخلی رله"', LANG_CENTER_JS)
