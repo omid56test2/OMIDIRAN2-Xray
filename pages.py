@@ -811,7 +811,7 @@ __DASHBOARD_CSS__
             <div class="cp-field">
               <label for="nl-client-uuid"><i class="ti ti-fingerprint"></i> Client UUID <span class="cp-optional">OPTIONAL</span></label>
               <input class="cp-input-full cp-mono-input" id="nl-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="36" placeholder="32 hex characters or standard UUID">
-              <small>Leave empty to generate automatically. One UUID is shared by this User across selected Inbounds.</small>
+              <small>Leave empty for automatic generation. VLESS / VMess use it as the client ID; Trojan / Shadowsocks use it as the password. It is shared across this User’s selected Inbounds.</small>
             </div>
             <div class="cp-field">
               <label for="nl-custom-uid"><i class="ti ti-chart-donut"></i> Xray Stats Tag <span class="cp-optional">OPTIONAL</span></label>
@@ -1982,11 +1982,26 @@ async function createLink(){
     })});
     const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.detail||'User creation failed');
-    ['nl-label','nl-client-uuid','nl-custom-uid','nl-val','nl-exp','nl-note','nl-token'].forEach(id=>{
+    ['nl-label','nl-client-uuid','nl-custom-uid','nl-note','nl-token'].forEach(id=>{
       const field=document.getElementById(id);if(field)field.value='';
     });
+    document.getElementById('nl-val').value='1';
+    document.getElementById('nl-unit').value='GB';
+    document.getElementById('nl-exp').value='30';
     document.getElementById('nl-iplimit').value='0';
     document.getElementById('nl-speed').value='0';
+    document.getElementById('nl-speed-unit').value='MBIT';
+    const defaultPresets=[
+      ['#quota-chips','1 GB'],
+      ['#exp-chips','30 days'],
+      ['#iplimit-chips','Unlimited'],
+      ['#speed-chips','Unlimited']
+    ];
+    defaultPresets.forEach(([selector,label])=>{
+      document.querySelectorAll(selector+' .chip').forEach(chip=>{
+        chip.classList.toggle('active',chip.textContent.trim()===label);
+      });
+    });
     toast('User created with '+(d.profile_count||inbound_ids.length)+' Inbound profile(s) ✓','ok');
     await loadLinks();await loadInbounds();
   }catch(e){toast(e.message||'Creation failed','err')}
