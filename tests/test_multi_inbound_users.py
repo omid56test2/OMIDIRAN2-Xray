@@ -50,6 +50,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.original_links = dict(main.LINKS)
         self.original_inbounds = dict(main.INBOUNDS)
         self.original_subs = dict(main.SUBS)
+        self.original_webproxy_assignments = dict(main.WEBPROXY_ASSIGNMENTS)
         self.original_manager = main.XRAY_MANAGER
         self.original_connections = dict(main.connections)
 
@@ -57,8 +58,10 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.INBOUNDS.clear()
         main.connections.clear()
         main.SUBS.clear()
+        main.WEBPROXY_ASSIGNMENTS.clear()
         main.XRAY_MANAGER = None
         ensure_builtin_inbounds(main.INBOUNDS, main.LINKS)
+        main.ensure_telegram_webproxy_inbound(main.INBOUNDS)
 
         self.save_patch = patch("main.save_state", new=AsyncMock())
         self.sync_patch = patch("main._sync_xray_link", new=AsyncMock())
@@ -78,9 +81,71 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.INBOUNDS.update(self.original_inbounds)
         main.SUBS.clear()
         main.SUBS.update(self.original_subs)
+        main.WEBPROXY_ASSIGNMENTS.clear()
+        main.WEBPROXY_ASSIGNMENTS.update(self.original_webproxy_assignments)
         main.XRAY_MANAGER = self.original_manager
         main.connections.clear()
         main.connections.update(self.original_connections)
+
+
+    async def test_telegram_webproxy_is_fifth_system_inbound_not_an_xray_profile(self):
+        changed = main.ensure_telegram_webproxy_inbound(main.INBOUNDS)
+        self.assertTrue(changed)
+        inbound = main.INBOUNDS[main.WEBPROXY_INBOUND_ID]
+        self.assertEqual(inbound["protocol"], "telegram-webproxy")
+        self.assertEqual(inbound["runtime_mode"], "telegram-tproxy-server")
+        self.assertTrue(inbound["readonly"])
+        self.assertTrue(inbound["managed_by_system"])
+        self.assertNotIn(main.WEBPROXY_INBOUND_ID, BUILTIN_INBOUND_IDS)
+        self.assertEqual(
+            {item["protocol"] for item in main.INBOUNDS.values() if item.get("id") in BUILTIN_INBOUND_IDS},
+            {"vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws"},
+        )
+
+    async def test_user_webproxy_assignment_returns_a_separate_personal_telegram_link(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "WEB Proxy assigned user",
+        }))
+        user_id = created["user_id"]
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
+            patch("main.webproxy_public_hostname", return_value="webproxy.example.test"),
+            patch("main.sync_webproxy_profile_file", new=AsyncMock(return_value=True)) as sync_profiles,
+        ):
+            await main._set_user_webproxy_assignment(user_id, True)
+            response = await main.get_user_webproxy(user_id, None)
+
+        self.assertEqual(response["protocol"], "Telegram Web Proxy")
+        self.assertEqual(response["transport"], "TLS + WebSocket")
+        self.assertEqual(response["domain"], "webproxy.example.test")
+        self.assertEqual(response["public_port"], 443)
+        self.assertEqual(response["bridge_url"], "https://webproxy.example.test/")
+        parsed = urlsplit(response["link"])
+        self.assertEqual(parsed.scheme, "https")
+        self.assertEqual(parsed.netloc, "t.me")
+        self.assertEqual(parsed.path, "/webproxy")
+        query = parse_qs(parsed.query)
+        self.assertEqual(query["server"], ["webproxy.example.test"])
+        assigned_secret = main.WEBPROXY_ASSIGNMENTS[user_id]["secret"]
+        self.assertRegex(assigned_secret, r"^[0-9a-f]{32}$")
+        self.assertEqual(query["secret"], [assigned_secret])
+        sync_profiles.assert_awaited_once_with(reload_runtime=True)
+
+        users = await main.list_users(make_request(method="GET"))
+        self.assertTrue(all(profile["webproxy_assigned"] for profile in users["users"]))
+
+        await main._set_user_webproxy_assignment(user_id, False)
+        self.assertNotIn(user_id, main.WEBPROXY_ASSIGNMENTS)
+        sync_profiles.assert_awaited_with(reload_runtime=True)
+
+    async def test_webproxy_link_generation_uses_hostname_and_secret_only(self):
+        secret = "0123456789abcdef0123456789abcdef"
+        link = main.build_webproxy_link("edge.example.test", secret)
+        parsed = urlsplit(link)
+        self.assertEqual((parsed.scheme, parsed.netloc, parsed.path), ("https", "t.me", "/webproxy"))
+        self.assertEqual(parse_qs(parsed.query), {"server": ["edge.example.test"], "secret": [secret]})
 
     async def test_default_vip_user_is_renamed_and_has_all_four_inbounds(self):
         original_flag = main._default_link_created
@@ -183,11 +248,21 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         inbounds = await main.list_inbounds(make_request(method="GET"))
         self.assertEqual(
             {item["id"] for item in inbounds["inbounds"]},
-            set(BUILTIN_INBOUND_IDS),
+            set(BUILTIN_INBOUND_IDS) | {main.WEBPROXY_INBOUND_ID},
         )
-        for item in inbounds["inbounds"]:
+        webproxy = next(item for item in inbounds["inbounds"] if item["id"] == main.WEBPROXY_INBOUND_ID)
+        self.assertEqual(webproxy["protocol"], "telegram-webproxy")
+        self.assertEqual(webproxy["transport"], "TLS + WebSocket")
+        self.assertEqual(webproxy["public_port"], 443)
+        self.assertEqual(webproxy["internal_port"], 8080)
+        self.assertEqual(webproxy["users_count"], 0)
+        self.assertTrue(webproxy["readonly"])
+        self.assertTrue(webproxy["managed_by_system"])
+        xray_inbounds = [item for item in inbounds["inbounds"] if item["id"] in BUILTIN_INBOUND_IDS]
+        for item in xray_inbounds:
             self.assertEqual(item["users_count"], 1)
             self.assertTrue(item["readonly"])
+        self.assertTrue(all(not profile.get("webproxy_assigned") for profile in grouped))
 
     async def test_custom_client_uuid_is_shared_across_profiles_and_used_as_client_credential(self):
         raw_uuid = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
@@ -425,6 +500,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("📊", metadata)
         self.assertIn("📊100 B/1.00 GB", metadata)
         self.assertIn("⏳∞D", metadata)
+        self.assertNotIn("t.me/webproxy", body)
 
         config_lines = lines[1:]
         self.assertEqual(
@@ -543,6 +619,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         lines = [line for line in body.splitlines() if line.strip()]
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
+        self.assertNotIn("t.me/webproxy", body)
         self.assertTrue(any(line.startswith("vmess://") for line in lines))
         self.assertTrue(any(line.startswith("trojan://") for line in lines))
         protocol_remarks = []
