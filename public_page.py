@@ -1243,7 +1243,8 @@ function protoName(p){
     'vmess-xhttp-stream-up':'VMess · XHTTP · stream-up',
     'trojan-ws':'Trojan · WebSocket',
     'trojan-xhttp-packet-up':'Trojan · XHTTP · packet-up',
-    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up'
+    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up',
+    'shadowsocks-ws':'Shadowsocks · WebSocket'
   };
   return m[p] || (p || m['vless-ws']);
 }
@@ -1351,20 +1352,20 @@ function quickImport(idx){
   if(!l) return;
   const c = CLIENTS.find(x=>x.id===state.defaultClient);
   if(!c){openImportSheet();return}
-  const deep = typeof c.scheme==="function" ? c.scheme(l.vless_link) : l.vless_link;
-  if(deep===l.vless_link){ copyText(l.vless_link); }
+  const deep = typeof c.scheme==="function" ? c.scheme((l.client_link || l.vless_link)) : (l.client_link || l.vless_link);
+  if(deep===(l.client_link || l.vless_link)){ copyText((l.client_link || l.vless_link)); }
   else{
-    try{ window.location.href = deep; setTimeout(()=>copyText(l.vless_link), 500); }
-    catch(e){copyText(l.vless_link)}
+    try{ window.location.href = deep; setTimeout(()=>copyText((l.client_link || l.vless_link)), 500); }
+    catch(e){copyText((l.client_link || l.vless_link))}
   }
 }
 function copyCfgLink(idx){
   const l = state.data?.links?.[idx];
-  if(l) copyText(l.vless_link);
+  if(l) copyText((l.client_link || l.vless_link));
 }
 function qrCfg(idx){
   const l = state.data?.links?.[idx];
-  if(l) showQR(l.label, l.vless_link);
+  if(l) showQR(l.label, (l.client_link || l.vless_link));
 }
 
 function toggleLang(){
@@ -1892,7 +1893,8 @@ function protoName(p){
     'vmess-xhttp-stream-up':'VMess · XHTTP · stream-up',
     'trojan-ws':'Trojan · WebSocket',
     'trojan-xhttp-packet-up':'Trojan · XHTTP · packet-up',
-    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up'
+    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up',
+    'shadowsocks-ws':'Shadowsocks · WebSocket'
   };
   return m[p] || (p || m['vless-ws']);
 }
@@ -1943,7 +1945,7 @@ function buildStyledQR(url, containerId, size){
 
 function showQR(){
   if(!DATA) return;
-  const qrData = DATA.sub_url || DATA.vless_link;
+  const qrData = DATA.sub_url || (DATA.client_link || DATA.vless_link);
   buildStyledQR(qrData, "qr-modal-img", 280);
   document.getElementById("qr-modal").classList.add("show");
 }
@@ -2051,7 +2053,7 @@ function render(d){
           <div class="cfg-row-meta">${esc(protoName(d.protocol))}</div>
         </div>
         <div class="cfg-row-actions">
-          <button class="cfg-mini-btn" onclick="copyText('${esc(d.vless_link)}')" title="Copy"><i class="ti ti-copy"></i></button>
+          <button class="cfg-mini-btn" onclick="copyText('${esc((d.client_link || d.vless_link))}')" title="Copy"><i class="ti ti-copy"></i></button>
           <button class="cfg-mini-btn" onclick="showQR()" title="QR"><i class="ti ti-qrcode"></i></button>
         </div>
       </div>
@@ -2063,7 +2065,7 @@ function render(d){
   document.getElementById("root").innerHTML = html;
   applyTheme();
   applyLang();
-  setTimeout(()=>{ try{ buildStyledQR(d.sub_url || d.vless_link, "qr-main-canvas", 120); }catch(e){} }, 60);
+  setTimeout(()=>{ try{ buildStyledQR(d.sub_url || (d.client_link || d.vless_link), "qr-main-canvas", 120); }catch(e){} }, 60);
 }
 
 function injectQrModal(){
@@ -2630,7 +2632,8 @@ function protoName(p){
     'vmess-xhttp-stream-up':'VMess · XHTTP · stream-up',
     'trojan-ws':'Trojan · WebSocket',
     'trojan-xhttp-packet-up':'Trojan · XHTTP · packet-up',
-    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up'
+    'trojan-xhttp-stream-up':'Trojan · XHTTP · stream-up',
+    'shadowsocks-ws':'Shadowsocks · WebSocket'
   };
   return m[p] || (p || m['vless-ws']);
 }
@@ -2797,7 +2800,7 @@ function renderCard(l, idx){
         </div>
       </div>
       <div class="cfg-actions">
-        <button class="cfg-btn" onclick="copyText('${esc(l.vless_link)}')"><i class="ti ti-copy"></i> ${t("link")}</button>
+        <button class="cfg-btn" onclick="copyText('${esc((l.client_link || l.vless_link))}')"><i class="ti ti-copy"></i> ${t("link")}</button>
         <button class="cfg-btn" onclick="copyText('${esc(l.sub_url)}')"><i class="ti ti-rss"></i> ${t("sub")}</button>
         <button class="cfg-btn" onclick="showQR('${esc(l.label)}','${esc(l.sub_url)}')"><i class="ti ti-qrcode"></i> ${t("qr")}</button>
       </div>
