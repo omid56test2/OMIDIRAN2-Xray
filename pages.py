@@ -117,7 +117,22 @@ Object.assign(OMID_EN_TO_FA,{
   "Select at least one Inbound for this User.":"حداقل یک اینباند برای این کاربر انتخاب کنید.",
   "No built-in Inbounds are available.":"اینباند سیستمی در دسترس نیست.",
   "Could not add selected Inbounds":"افزودن اینباندهای انتخاب‌شده انجام نشد",
-  "Could not remove an Inbound":"حذف اینباند انجام نشد"
+  "Could not remove an Inbound":"حذف اینباند انجام نشد",
+  "Telegram Web Proxy":"پروکسی وب تلگرام",
+  "Dedicated Telegram WEB relay · system managed":"رله اختصاصی Telegram WEB · مدیریت سیستمی",
+  "Internal relay port":"پورت داخلی رله",
+  "Bridge":"بریج",
+  "No users assigned":"هنوز کاربری تخصیص نیافته",
+  "System Inbound · Cannot be deleted":"اینباند سیستمی · حذف‌کردنی نیست",
+  "Not configured":"پیکربندی نشده",
+  "Offline":"آفلاین",
+  "Enable":"فعال‌سازی",
+  "Disable":"غیرفعال‌سازی",
+  "Personal Web Proxy link":"لینک اختصاصی Web Proxy",
+  "This link contains a private, user-specific proxy secret. Keep it confidential.":"این لینک حاوی Secret خصوصی و مخصوص همین کاربر است؛ آن را محرمانه نگه دارید.",
+  "Get Telegram Web Proxy link":"دریافت لینک اختصاصی Web Proxy",
+  "Copy link":"کپی لینک",
+  "Open in Telegram":"باز کردن در تلگرام"
 });
 Object.assign(OMID_EN_TO_FA, {
   'Current Account':'حساب فعلی',
