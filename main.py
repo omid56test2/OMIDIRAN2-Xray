@@ -1291,10 +1291,9 @@ def build_socks5_status_link(profile: dict) -> str:
     used = logical_user_used_bytes(profile)
     total = max(0, int(profile.get("limit_bytes", 0) or 0))
     if total > 0:
-        remaining = max(0, total - used)
-        volume_status = f"{fmt_bytes(remaining)}/{fmt_bytes(total)}"
+        volume_status = f"{fmt_bytes(used)}/{fmt_bytes(total)}"
     else:
-        volume_status = "UNLIMITED/UNLIMITED"
+        volume_status = f"{fmt_bytes(used)}/UNLIMITED"
 
     expiry_value = profile.get("expires_at")
     if expiry_value:
@@ -1315,7 +1314,7 @@ def subscription_link_lines(profiles: list[tuple[str, dict]], host: str) -> list
     """Build per-User metadata SOCKS5 entry followed by that User's real Inbound links.
 
     Each logical User receives one display-only loopback SOCKS5 entry containing
-    Client ID, remaining quota and remaining days. Actual protocol links are named
+    the account Username, consumed traffic out of total quota, and remaining days. Actual protocol links are named
     after their Inbound remarks (not the User label).
     """
     inbound_order = {inbound_id: index for index, inbound_id in enumerate(BUILTIN_INBOUND_IDS)}
