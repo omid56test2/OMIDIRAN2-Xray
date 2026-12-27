@@ -1907,18 +1907,19 @@ function renderInboundChoices(inbounds){
   const box=document.getElementById('nl-inbounds-list');
   if(!box)return;
   const previous=new Set(Array.from(box.querySelectorAll('input[name="nl-inbounds"]:checked')).map(el=>el.value));
-  if(!previous.size && !box.dataset.initialized) inbounds.forEach(x=>previous.add(x.id));
+  if(!previous.size && !box.dataset.initialized) inbounds.filter(x=>x.id!==TELEGRAM_WEBPROXY_INBOUND_ID).forEach(x=>previous.add(x.id));
   box.dataset.initialized='1';
   if(!inbounds.length){
     box.innerHTML='<div class="user-inbound-loading">No built-in Inbounds are available yet.</div>';
     return;
   }
-  box.innerHTML=inbounds.map(inb=>`
-    <label class="user-inbound-choice">
-      <input type="checkbox" name="nl-inbounds" value="${esc(inb.id)}" ${previous.has(inb.id)?'checked':''}>
-      <span>${esc(inb.remark||inb.protocol)}</span>
-    </label>`
-  ).join('');
+  box.innerHTML=inbounds.map(inb=>{
+    const isWebProxy=inb.id===TELEGRAM_WEBPROXY_INBOUND_ID;
+    const hint=isWebProxy?(' · '+String(inb.status||'Not configured')):'';
+    return '<label class="user-inbound-choice '+(isWebProxy?'user-inbound-choice-webproxy':'')+'">'+
+      '<input type="checkbox" name="nl-inbounds" value="'+esc(inb.id)+'" '+(previous.has(inb.id)?'checked':'')+'>'+
+      '<span>'+esc(inb.remark||inb.protocol)+esc(hint)+'</span></label>';
+  }).join('');
 }
 async function loadInbounds(){
   try{
@@ -1935,12 +1936,38 @@ async function loadInbounds(){
     if(!allInboundsList.length){grid.innerHTML='';empty.style.display='block';return;}
     empty.style.display='none';
     const iconFor={vless:'ti-link',vmess:'ti-shield-lock',trojan:'ti-shield-check',shadowsocks:'ti-key'};
-    const details=(key,value,full=false,code=false)=>`
-      <div class="inbound-info-detail ${full?'full':''}">
-        <div class="inbound-info-key">${key}</div>
-        <div class="inbound-info-value ${code?'code':''}">${value}</div>
-      </div>`;
+    const details=(key,value,full=false,code=false)=>'<div class="inbound-info-detail '+(full?'full':'')+'"><div class="inbound-info-key">'+key+'</div><div class="inbound-info-value '+(code?'code':'')+'">'+value+'</div></div>';
     grid.innerHTML=allInboundsList.map(inb=>{
+      if(inb.id===TELEGRAM_WEBPROXY_INBOUND_ID){
+        const assigned=Array.isArray(inb.assigned_users)?inb.assigned_users:[];
+        const assignedHtml=assigned.length
+          ?assigned.map(user=>'<span class="user-inbound-chip">'+esc(user.label||'User')+'</span>').join('')
+          :'<span class="inbound-info-muted">No users assigned</span>';
+        const status=String(inb.status||'Not configured');
+        const statusTone=inb.active?'active':(!inb.enabled?'disabled':'offline');
+        const canEnable=!!(inb.configured&&inb.ready);
+        const toggleDisabled=!inb.enabled&&!canEnable;
+        const bridge=inb.bridge_url||'';
+        return '<article class="inbound-info-card inbound-info-card-webproxy">'+
+          '<div class="inbound-info-head"><div class="inbound-info-identity">'+
+            '<div class="inbound-info-icon webproxy-inbound-icon"><i class="ti ti-brand-telegram"></i></div>'+
+            '<div style="min-width:0"><div class="inbound-info-title">Telegram Web Proxy</div><div class="inbound-info-subtitle">Dedicated Telegram WEB relay · system managed</div></div>'+
+          '</div><span class="webproxy-status-pill '+statusTone+'">'+esc(status)+'</span></div>'+
+          '<div class="inbound-info-details">'+
+            details('<i class="ti ti-shield-lock"></i> Protocol','Telegram Web Proxy',true)+
+            details('<i class="ti ti-transfer"></i> Transport','TLS + WebSocket')+
+            details('<i class="ti ti-world"></i> Domain',esc(inb.domain||'Not configured'),true,true)+
+            details('<i class="ti ti-plug-connected"></i> Public port','443')+
+            details('<i class="ti ti-server"></i> Internal relay port',String(inb.internal_port||8080))+
+            details('<i class="ti ti-window"></i> Bridge',bridge?'<a href="'+esc(bridge)+'" target="_blank" rel="noopener">'+esc(bridge)+'</a>':'Not configured',true,true)+
+          '</div>'+
+          '<div class="webproxy-assigned-block"><div class="inbound-info-key"><i class="ti ti-users"></i> Assigned users · '+(Number(inb.users_count)||0)+' · '+(Number(inb.active_users)||0)+' active</div>'+
+            '<div class="webproxy-assigned-list">'+assignedHtml+'</div></div>'+
+          '<div class="inbound-info-footer webproxy-inbound-footer"><span><i class="ti ti-lock"></i> System Inbound · Cannot be deleted</span>'+
+            '<button type="button" class="btn btn-sm '+(inb.enabled?'btn-d':'btn-p')+'" onclick="toggleWebProxyInbound('+(inb.enabled?'false':'true')+')" '+(toggleDisabled?'disabled':'')+'>'+
+              '<i class="ti '+(inb.enabled?'ti-player-pause':'ti-player-play')+'"></i> '+(inb.enabled?'Disable':'Enable')+'</button></div>'+
+        '</article>';
+      }
       const protocol=String(inb.protocol||'').split('-')[0];
       const icon=iconFor[protocol]||'ti-network';
       const path=String(inb.path_template||'—');
@@ -1959,36 +1986,26 @@ async function loadInbounds(){
         trojan:'Password authentication over TLS',
         shadowsocks:String(inb.ss_method||'aes-256-gcm')
       }[protocol]||'TLS';
-      return `
-      <article class="inbound-info-card">
-        <div class="inbound-info-head">
-          <div class="inbound-info-identity">
-            <div class="inbound-info-icon"><i class="ti ${icon}"></i></div>
-            <div style="min-width:0">
-              <div class="inbound-info-title">${esc(inb.remark||'Inbound')}</div>
-              <div class="inbound-info-subtitle">${protoBadge(inb.protocol)} · Xray Core</div>
-            </div>
-          </div>
-          <span class="inbound-readonly-chip"><i class="ti ti-lock"></i> READ ONLY</span>
-        </div>
-        <div class="inbound-info-details">
-          ${details('<i class="ti ti-server"></i> Public host',esc(host),true,true)}
-          ${details('<i class="ti ti-route"></i> Public port',String(port))}
-          ${details('<i class="ti ti-transfer"></i> Transport','WebSocket')}
-          ${details('<i class="ti ti-lock"></i> Security','TLS')}
-          ${details('<i class="ti ti-fingerprint"></i> Fingerprint',esc(inb.fingerprint||'chrome'))}
-          ${details('<i class="ti ti-radio-tower"></i> ALPN',esc(inb.alpn||'http/1.1'))}
-          ${details('<i class="ti ti-id"></i> Authentication',esc(identity))}
-          ${details('<i class="ti ti-shield-lock"></i> Encryption / credential mode',esc(encryption),true,true)}
-          ${details('<i class="ti ti-globe"></i> TLS SNI',esc(host),true,true)}
-          ${details('<i class="ti ti-link"></i> Public WS path',esc(path),true,true)}
-          ${isSS?details('<i class="ti ti-plug-connected"></i> Client plugin','v2ray-plugin · WebSocket · TLS · mux=0',true,true):''}
-        </div>
-        <div class="inbound-info-footer">
-          <span><i class="ti ti-users"></i> Assigned users</span>
-          <strong>${Number(inb.users_count)||0} <small>· ${Number(inb.active_users)||0} active</small></strong>
-        </div>
-      </article>`;
+      return '<article class="inbound-info-card">'+
+        '<div class="inbound-info-head"><div class="inbound-info-identity">'+
+          '<div class="inbound-info-icon"><i class="ti '+icon+'"></i></div>'+
+          '<div style="min-width:0"><div class="inbound-info-title">'+esc(inb.remark||'Inbound')+'</div><div class="inbound-info-subtitle">'+protoBadge(inb.protocol)+' · Xray Core</div></div>'+
+        '</div><span class="inbound-readonly-chip"><i class="ti ti-lock"></i> READ ONLY</span></div>'+
+        '<div class="inbound-info-details">'+
+          details('<i class="ti ti-server"></i> Public host',esc(host),true,true)+
+          details('<i class="ti ti-route"></i> Public port',String(port))+
+          details('<i class="ti ti-transfer"></i> Transport','WebSocket')+
+          details('<i class="ti ti-lock"></i> Security','TLS')+
+          details('<i class="ti ti-fingerprint"></i> Fingerprint',esc(inb.fingerprint||'chrome'))+
+          details('<i class="ti ti-radio-tower"></i> ALPN',esc(inb.alpn||'http/1.1'))+
+          details('<i class="ti ti-id"></i> Authentication',esc(identity))+
+          details('<i class="ti ti-shield-lock"></i> Encryption / credential mode',esc(encryption),true,true)+
+          details('<i class="ti ti-globe"></i> TLS SNI',esc(host),true,true)+
+          details('<i class="ti ti-link"></i> Public WS path',esc(path),true,true)+
+          (isSS?details('<i class="ti ti-plug-connected"></i> Client plugin','v2ray-plugin · WebSocket · TLS · mux=0',true,true):'')+
+        '</div>'+
+        '<div class="inbound-info-footer"><span><i class="ti ti-users"></i> Assigned users</span><strong>'+(Number(inb.users_count)||0)+' <small>· '+(Number(inb.active_users)||0)+' active</small></strong></div>'+
+      '</article>';
     }).join('');
     applyUiLang();
   }catch(e){console.error(e)}
