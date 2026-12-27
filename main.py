@@ -640,10 +640,12 @@ async def _native_twp_account(
             return 0
 
         primary["used_bytes"] = max(0, int(primary.get("used_bytes", 0) or 0)) + accepted
-        if uplink:
-            primary["up_bytes"] = max(0, int(primary.get("up_bytes", 0) or 0)) + accepted
-        else:
-            primary["down_bytes"] = max(0, int(primary.get("down_bytes", 0) or 0)) + accepted
+        accepted_up = min(max(0, int(uplink or 0)), accepted)
+        accepted_down = min(
+            max(0, int(downlink or 0)), max(0, accepted - accepted_up)
+        )
+        primary["up_bytes"] = max(0, int(primary.get("up_bytes", 0) or 0)) + accepted_up
+        primary["down_bytes"] = max(0, int(primary.get("down_bytes", 0) or 0)) + accepted_down
         stats["total_bytes"] += accepted
         hourly_traffic[datetime.now(IRAN_TZ).strftime("%H:00")] += accepted
         connection_id = NATIVE_TWP_CONNECTIONS.get(str(session_token))
