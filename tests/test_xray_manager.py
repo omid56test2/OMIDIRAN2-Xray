@@ -44,6 +44,29 @@ class XrayManagerTests(unittest.TestCase):
             with self.subTest(protocol=protocol):
                 self.assertTrue(self.manager._eligible("id-1", user("id-1", protocol)))
 
+    def test_custom_uid_is_used_as_xray_stats_identity(self):
+        for family, protocol in (
+            ("vless", "vless-ws"),
+            ("vmess", "vmess-ws"),
+            ("trojan", "trojan-ws"),
+            ("shadowsocks", "shadowsocks-ws"),
+        ):
+            with self.subTest(family=family):
+                profile = user(
+                    "profile-uuid",
+                    protocol,
+                    "builtin-" + protocol,
+                    custom_uid="telegram-12345-iran5090",
+                    password="trojan-secret",
+                    ss_password="shadowsocks-secret",
+                    ss_method="aes-256-gcm",
+                )
+                xray_user = self.manager._xray_user("profile-uuid", profile, family)
+                self.assertEqual(xray_user["email"], "telegram-12345-iran5090")
+
+        legacy = self.manager._xray_user("legacy-profile", user("legacy-profile", "vless-ws"), "vless")
+        self.assertEqual(legacy["email"], "omid-legacy-profile")
+
     def test_xhttp_profiles_remain_on_the_existing_adapter(self):
         for protocol in (
             "vless-xhttp-packet-up", "vless-xhttp-stream-up",
