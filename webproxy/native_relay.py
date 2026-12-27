@@ -835,8 +835,7 @@ const cfg=@@CONFIG@@;
 let appPort=null, sessionToken='', socket=null, creating=false, stopped=false, timer=null;
 const pending=[];let pendingBytes=0;
 const bootstrapAbort=new AbortController();
-const fragment=new URLSearchParams(location.hash.slice(1));
-const androidNonce=fragment.get('android')||'';
+const androidNonce=/^#android=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]||'';
 history.replaceState(null,'','/');
 function state(value){try{if(appPort)appPort.postMessage({t:'status',state:value})}catch{}}
 function frameParts(buffer){
@@ -961,13 +960,15 @@ if(/^[A-Za-z0-9_-]{43}$/.test(androidNonce)&&nativeBridge&&typeof nativeBridge.p
  nativeBridge.postMessage(JSON.stringify({t:'tproxy-android-init',v:1,nonce:androidNonce}));
 }
 addEventListener('message',event=>{
- if(stopped||appPort||event.source!==parent||!event.data||event.data.t!=='tproxy-init'||event.data.v!==1||!event.ports||event.ports.length!==1)return;
+ if(stopped||appPort||event.source!==parent||event.data===null||typeof event.data!=='object')return;
+ const keys=Object.keys(event.data).sort();
+ if(keys.length!==2||keys[0]!=='t'||keys[1]!=='v'||event.data.t!=='tproxy-init'||event.data.v!==1||!event.ports||event.ports.length!==1)return;
  try{
   const origin=new URL(event.origin);
-  if(origin.protocol!=='http:'||origin.hostname!=='127.0.0.1'||!origin.port)return;
+  if(origin.protocol!=='http:'||origin.hostname!=='127.0.0.1'||!origin.port||origin.origin!==event.origin)return;
  }catch(error){return}
  connectAppPort(event.ports[0]);
-});
+},{once:false});
 addEventListener('pagehide',()=>stop(true),{once:true});
 })();
 </script></body></html>"""
