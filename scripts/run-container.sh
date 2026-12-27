@@ -318,7 +318,7 @@ start_mtproxy() {
   load_profile_secrets || return 1
   local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
   for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
-  args+=(--aes-pwd "$PROXY_SECRET_FILE" -M 1 -c 512 -C 512)
+  args+=(--http-stats --aes-pwd "$PROXY_SECRET_FILE" -M 1 -c 512 -C 512)
   if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
   args+=("$PROXY_CONFIG_FILE")
   local startup_log="/tmp/omid-mtproxy-startup.log"
