@@ -561,6 +561,7 @@ LINKS: dict = {}
 LINKS_LOCK = asyncio.Lock()
 INBOUNDS: dict[str, dict] = {}
 INBOUNDS_LOCK = asyncio.Lock()
+INBOUND_ASSIGN_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
@@ -1764,24 +1765,25 @@ async def make_link(
         fingerprint = DEFAULT_FINGERPRINT
     if not (MIN_PORT <= port <= MAX_PORT):
         port = DEFAULT_PORT
-    async with INBOUNDS_LOCK:
-        if inbound_id:
-            selected_inbound = INBOUNDS.get(str(inbound_id))
-            if selected_inbound is None:
-                raise ValueError("Inbound not found")
-            if not selected_inbound.get("enabled", True):
-                raise ValueError("Inbound is disabled")
-            protocol = normalize_protocol(selected_inbound.get("protocol"))
-            port = int(selected_inbound.get("port") or DEFAULT_PORT)
-            fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
-            alpn = str(selected_inbound.get("alpn") or alpn)
-            inbound_id = str(selected_inbound["id"])
-        else:
-            inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
-    uid = generate_uuid()
-    trojan_password = generate_trojan_password() if split_protocol(protocol)[0] == "trojan" else ""
-    async with LINKS_LOCK:
-        LINKS[uid] = {
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            if inbound_id:
+                selected_inbound = INBOUNDS.get(str(inbound_id))
+                if selected_inbound is None:
+                    raise ValueError("Inbound not found")
+                if not selected_inbound.get("enabled", True):
+                    raise ValueError("Inbound is disabled")
+                protocol = normalize_protocol(selected_inbound.get("protocol"))
+                port = int(selected_inbound.get("port") or DEFAULT_PORT)
+                fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
+                alpn = str(selected_inbound.get("alpn") or alpn)
+                inbound_id = str(selected_inbound["id"])
+            else:
+                inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
+        uid = generate_uuid()
+        trojan_password = generate_trojan_password() if split_protocol(protocol)[0] == "trojan" else ""
+        async with LINKS_LOCK:
+            LINKS[uid] = {
             "label": (label or "New Link").strip()[:60] or "New Link",
             "limit_bytes": max(0, limit_bytes),
             "used_bytes": 0,
@@ -1802,7 +1804,7 @@ async def make_link(
             "ip_limit": max(0, ip_limit),
             "speed_limit_bytes": max(0, speed_limit_bytes),
             "sub_token": (sub_token or "").strip(),
-        }
+            }
     if sub_id:
         async with SUBS_LOCK:
             if sub_id in SUBS:
@@ -2206,15 +2208,16 @@ async def update_inbound(inbound_id: str, request: Request, _=Depends(require_au
 
 @app.delete("/api/inbounds/{inbound_id}")
 async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
-    async with LINKS_LOCK:
-        linked_ids = [uid for uid, user in LINKS.items() if user.get("inbound_id") == inbound_id]
-    if linked_ids:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
-        )
-    async with INBOUNDS_LOCK:
-        inbound = INBOUNDS.pop(inbound_id, None)
+    async with INBOUND_ASSIGN_LOCK:
+        async with LINKS_LOCK:
+            linked_ids = [uid for uid, user in LINKS.items() if user.get("inbound_id") == inbound_id]
+        if linked_ids:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
+            )
+        async with INBOUNDS_LOCK:
+            inbound = INBOUNDS.pop(inbound_id, None)
     if inbound is None:
         raise HTTPException(status_code=404, detail="inbound not found")
     await save_state()
