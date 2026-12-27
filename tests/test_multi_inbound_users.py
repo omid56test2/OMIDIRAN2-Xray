@@ -419,7 +419,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(lines), 5)
         self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
         metadata = unquote(urlsplit(lines[0]).fragment)
-        self.assertIn("ID: Subscription-ID-5090", metadata)
+        self.assertIn("Username: Subscription user", metadata)
+        self.assertNotIn("Subscription-ID-5090", metadata)
         self.assertIn("📊", metadata)
         self.assertIn("/1.00 GB", metadata)
         self.assertIn("⏳∞D", metadata)
@@ -451,22 +452,24 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("📊" not in remark for remark in remarks))
         self.assertTrue(all("Subscription user" not in remark for remark in remarks))
 
-    def test_socks5_status_link_shows_client_id_remaining_quota_and_days(self):
+    def test_socks5_status_link_uses_user_username_instead_of_client_id(self):
         from datetime import datetime, timedelta
 
         profile = {
+            "label": "Username Example",
             "client_uuid": "Telegram-ID-IRAN5090",
             "used_bytes": 512,
             "limit_bytes": 1024,
             "expires_at": (datetime.now() + timedelta(days=2)).isoformat(),
         }
-        link = main.build_socks5_status_link("profile-5090", profile)
+        link = main.build_socks5_status_link(profile)
         self.assertTrue(link.startswith("socks5://127.0.0.1:1080#"))
         remark = unquote(urlsplit(link).fragment)
         self.assertEqual(
             remark,
-            "ID: Telegram-ID-IRAN5090 | 📊512 B/1.0 KB | ⏳2D",
+            "Username: Username Example | 📊512 B/1.0 KB | ⏳2D",
         )
+        self.assertNotIn("Telegram-ID-IRAN5090", remark)
 
     async def test_subscription_metadata_is_added_once_per_logical_user(self):
         first = await main.create_user(make_request({
