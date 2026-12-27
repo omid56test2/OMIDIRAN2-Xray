@@ -2298,6 +2298,20 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
 
 @app.delete("/api/links/{uid}")
 async def delete_link(uid: str, _=Depends(require_auth)):
+    async with LINKS_LOCK:
+        link = LINKS.get(uid)
+        if link is None:
+            raise HTTPException(status_code=404, detail="link not found")
+        group_id = str(link.get("user_group_id") or uid)
+        group_profiles = [
+            profile_id for profile_id, profile in LINKS.items()
+            if str(profile.get("user_group_id") or profile_id) == group_id
+        ]
+        if link.get("inbound_id") and len(group_profiles) <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="A logical user must retain at least one Inbound. Delete the complete User instead.",
+            )
     label = await remove_link(uid)
     if label is None:
         raise HTTPException(status_code=404, detail="link not found")
