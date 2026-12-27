@@ -821,7 +821,53 @@ def get_public_origin(request: Request | None = None) -> str:
 def generate_uuid() -> str:
     h = secrets.token_hex(16)
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
-    
+
+
+def normalize_client_uuid(value: str) -> str:
+    """Accept a 32-hex UUID or its standard 8-4-4-4-12 form."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if not (
+        re.fullmatch(r"[0-9a-fA-F]{32}", raw)
+        or re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", raw)
+    ):
+        raise ValueError("Client UUID must contain 32 hexadecimal characters (hyphens are optional).")
+    compact = raw.replace("-", "").lower()
+    return f"{compact[:8]}-{compact[8:12]}-{compact[12:16]}-{compact[16:20]}-{compact[20:32]}"
+
+
+def _profile_client_credential(profile_id: str, link: dict) -> str:
+    if link.get("client_uuid"):
+        return str(link["client_uuid"]).strip()
+    family, _transport = split_protocol(link.get("protocol"))
+    if family == "trojan":
+        return str(link.get("password") or profile_id).strip()
+    if family == "shadowsocks":
+        return str(link.get("ss_password") or profile_id).strip()
+    return str(profile_id).strip()
+
+
+def _client_uuid_conflicts(
+    client_uuid: str,
+    inbound_ids: set[str],
+    ignore_user_group: str | None = None,
+) -> bool:
+    """UUIDs must be unique inside each Inbound; one User may reuse its UUID across Inbounds."""
+    candidate = str(client_uuid or "").strip().casefold()
+    if not candidate:
+        return False
+    for profile_id, link in LINKS.items():
+        if str(link.get("inbound_id") or "") not in inbound_ids:
+            continue
+        group_id = str(link.get("user_group_id") or profile_id)
+        if ignore_user_group and group_id == ignore_user_group:
+            continue
+        if _profile_client_credential(profile_id, link).casefold() == candidate:
+            return True
+    return False
+
+
 def now_ir() -> datetime:
     return datetime.now(IRAN_TZ)
 
@@ -1083,6 +1129,7 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
     proto = normalize_protocol(link.get("protocol", DEFAULT_PROTOCOL))
     family, _transport = split_protocol(proto)
     remark = build_vless_remark(link)
+    client_uuid = str(link.get("client_uuid") or uid).strip()
 
     if family == "shadowsocks":
         return generate_shadowsocks_link(
@@ -1095,7 +1142,7 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
 
     if family == "vmess":
         return generate_vmess_link(
-            uid, host, remark=remark,
+            client_uuid, host, remark=remark,
             port=link.get("port"),
             fingerprint=link.get("fingerprint"),
             alpn=link.get("alpn"),
@@ -1113,7 +1160,7 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
         )
 
     return generate_vless_link(
-        uid, host, remark=remark, protocol=proto,
+        client_uuid, host, remark=remark, protocol=proto,
         fingerprint=link.get("fingerprint"),
         alpn=link.get("alpn"),
         port=link.get("port"),
@@ -1889,6 +1936,7 @@ async def make_link(
     inbound_id: str | None = None,
     user_group_id: str | None = None,
     custom_uid: str = "",
+    client_uuid: str | None = None,
 ) -> tuple[str, dict]:
     protocol = normalize_protocol(protocol)
     fingerprint = (fingerprint or DEFAULT_FINGERPRINT).strip().lower()
@@ -1921,9 +1969,13 @@ async def make_link(
             alpn = str(selected_inbound.get("alpn") or alpn)
             inbound_id = selected_id
         uid = generate_uuid()
+        client_uuid = normalize_client_uuid(client_uuid) if client_uuid else generate_uuid()
         protocol_family = split_protocol(protocol)[0]
-        trojan_password = generate_trojan_password() if protocol_family == "trojan" else ""
-        ss_password = generate_trojan_password() if protocol_family == "shadowsocks" else ""
+        # One logical User keeps one client credential across its selected Inbounds.
+        # Trojan and Shadowsocks are password-based, so they use the same UUID-shaped
+        # credential as their password while their relay paths remain profile-specific.
+        trojan_password = client_uuid if protocol_family == "trojan" else ""
+        ss_password = client_uuid if protocol_family == "shadowsocks" else ""
         async with LINKS_LOCK:
             LINKS[uid] = {
             "label": (label or "New Link").strip()[:60] or "New Link",
@@ -1949,6 +2001,7 @@ async def make_link(
             "speed_limit_bytes": max(0, speed_limit_bytes),
             "sub_token": (sub_token or "").strip(),
             "user_group_id": str(user_group_id or uid).strip()[:64],
+            "client_uuid": client_uuid,
             "custom_uid": re.sub(r"[\x00-\x1f\x7f]", "", str(custom_uid or "")).strip()[:64],
             }
     if sub_id:
@@ -2137,6 +2190,14 @@ async def create_link(request: Request, _=Depends(require_auth)):
     inbound_id = BUILTIN_INBOUND_BY_PROTOCOL.get(protocol)
     if not inbound_id:
         raise HTTPException(status_code=400, detail="A matching built-in Inbound is unavailable.")
+    try:
+        raw_client_uuid = str(body.get("client_uuid") or "").strip()
+        client_uuid = normalize_client_uuid(raw_client_uuid) if raw_client_uuid else generate_uuid()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    async with LINKS_LOCK:
+        if _client_uuid_conflicts(client_uuid, {inbound_id}):
+            raise HTTPException(status_code=409, detail="This Client UUID is already used in the selected Inbound.")
     custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
     if custom_uid:
         async with LINKS_LOCK:
@@ -2188,6 +2249,7 @@ async def create_link(request: Request, _=Depends(require_auth)):
             inbound_id=inbound_id,
             user_group_id=generate_uuid(),
             custom_uid=custom_uid,
+            client_uuid=client_uuid,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2608,6 +2670,18 @@ async def create_user(request: Request, _=Depends(require_auth)):
         if duplicate:
             raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
 
+    try:
+        raw_client_uuid = str(body.get("client_uuid") or "").strip()
+        client_uuid = normalize_client_uuid(raw_client_uuid) if raw_client_uuid else generate_uuid()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    async with LINKS_LOCK:
+        if _client_uuid_conflicts(client_uuid, set(inbound_ids)):
+            raise HTTPException(
+                status_code=409,
+                detail="This Client UUID is already used by another User in one of the selected Inbounds.",
+            )
+
     sub_token_raw = str(body.get("sub_token") or "").strip()
     token_ok, token_result = normalize_sub_token(sub_token_raw)
     if not token_ok:
@@ -2638,6 +2712,7 @@ async def create_user(request: Request, _=Depends(require_auth)):
                 inbound_id=inbound["id"],
                 user_group_id=user_group_id,
                 custom_uid=custom_uid,
+                client_uuid=client_uuid,
             )
             created_ids.append(uid)
             profiles.append(_profile_view(uid, dict(link), inbound, host, scheme, get_public_origin(request)))
@@ -2658,6 +2733,7 @@ async def create_user(request: Request, _=Depends(require_auth)):
         "user_group_id": user_group_id,
         "email": label,
         "custom_uid": custom_uid,
+        "client_uuid": client_uuid,
         "profile_count": len(profiles),
         "profiles": profiles,
     }
@@ -2681,7 +2757,14 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
     if duplicates:
         raise HTTPException(status_code=409, detail="This user already has one or more selected Inbounds.")
 
-    base = next(iter(existing.values()))
+    base_uid, base = next(iter(existing.items()))
+    client_uuid = normalize_client_uuid(base.get("client_uuid") or base_uid)
+    async with LINKS_LOCK:
+        if _client_uuid_conflicts(client_uuid, set(inbound_ids), ignore_user_group=user_id):
+            raise HTTPException(
+                status_code=409,
+                detail="This Client UUID is already used by another User in one of the selected Inbounds.",
+            )
     host = get_host(request)
     scheme = get_scheme(request)
     created_ids = []
@@ -2704,6 +2787,7 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
                 inbound_id=inbound["id"],
                 user_group_id=user_id,
                 custom_uid=base.get("custom_uid") or "",
+                client_uuid=client_uuid,
             )
             created_ids.append(uid)
             profiles.append(_profile_view(uid, dict(link), inbound, host, scheme, get_public_origin(request)))
