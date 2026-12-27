@@ -534,6 +534,7 @@ __DASHBOARD_CSS__
 .pc-vmess{background:rgba(139,92,246,.14);color:#A78BFA}
 .pc-shadowsocks{background:rgba(20,184,166,.14);color:#2DD4BF}
 .pc-trojan{background:var(--red-bg);color:var(--red-t)}
+.pc-webproxy{background:rgba(34,158,217,.14);color:#229ED9}
 
 /* OMID · Focused Add User action */
 .btn-add-user{
