@@ -452,7 +452,7 @@ __DASHBOARD_CSS__
     <div class="modal-title"><i class="ti ti-edit"></i> Edit User</div>
     <input type="hidden" id="el-uuid">
     <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
-    <div class="fg" style="margin-bottom:13px"><label>Custom UID / Xray statistics tag</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="e.g. telegram-12345-iran5090" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Xray Stats Tag (optional)</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="Statistics identity only · e.g. telegram-12345" style="width:100%"><small class="cp-field-note">Does not change the Client UUID or connection credential.</small></div>
     <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
     <div class="fg user-editor-inbounds" style="margin-bottom:15px">
       <label>Assigned Inbounds</label>
@@ -670,100 +670,136 @@ __DASHBOARD_CSS__
         <div class="cp-head-sub">Choose one or more built-in Inbounds, then set the user limits</div>
       </div>
     </div>
-    <div class="cp-body">
-      <div class="cp-row">
-        <div class="cp-block">
-          <div class="cp-block-label"><i class="ti ti-network"></i> Inbounds · select any combination</div>
-          <div class="user-inbounds-picker" id="nl-inbounds-list">
-            <div class="user-inbound-loading">Loading the four built-in Inbounds…</div>
+    <div class="cp-body cp-user-create">
+      <section class="cp-section cp-inbound-section">
+        <div class="cp-section-heading">
+          <span class="cp-section-number">01</span>
+          <div class="cp-section-heading-copy">
+            <div class="cp-section-title"><i class="ti ti-network"></i> Connection Profiles</div>
+            <div class="cp-section-sub">Select one or more protocols for this User. You can change them later.</div>
           </div>
-          <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-label" placeholder="Email / username (optional · auto-generated if empty)">
-          </div>
-          <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-custom-uid" placeholder="Xray UID / stats tag · e.g. telegram-12345-iran5090" maxlength="64">
-          </div>
-          <div class="cp-mini-hint">This is the UID shown in Xray statistics and the client profile name. It is not the protocol UUID or password; those credentials are generated separately.</div>
-          <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-note" placeholder="Note (optional)">
-          </div>
-          <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-token" placeholder="Sub Token (optional) — e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}">
-          </div>
-          <div class="chip-row">
-            <span class="chip" onclick="document.getElementById('nl-token').value='OMIDIRAN'">OMIDIRAN</span>
-            <span class="chip" onclick="document.getElementById('nl-token').value='VIP'">VIP</span>
-            <span class="chip" onclick="document.getElementById('nl-token').value='FREE'">FREE</span>
-            <span class="chip" onclick="document.getElementById('nl-token').value=''">Clear</span>
-          </div>
+          <span class="cp-section-tag"><i class="ti ti-layers"></i> Multi-Inbound</span>
         </div>
-        <div class="cp-block">
-          <div class="cp-block-label"><i class="ti ti-calendar"></i> User expiry</div>
-          <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-exp" type="number" min="0" step="1" placeholder="Expiry (days) · 0 = unlimited">
-          </div>
-          <div class="chip-row" id="exp-chips">
-            <span class="chip" onclick="setExpiry(0,this)">Unlimited</span>
-            <span class="chip" onclick="setExpiry(7,this)">7 days</span>
-            <span class="chip active" onclick="setExpiry(30,this)">30 days</span>
-            <span class="chip" onclick="setExpiry(90,this)">90 days</span>
-          </div>
+        <div class="user-inbounds-picker" id="nl-inbounds-list">
+          <div class="user-inbound-loading">Loading the four built-in Inbounds…</div>
         </div>
+      </section>
+
+      <div class="cp-user-layout">
+        <section class="cp-section cp-identity-section">
+          <div class="cp-section-heading">
+            <span class="cp-section-number">02</span>
+            <div class="cp-section-heading-copy">
+              <div class="cp-section-title"><i class="ti ti-fingerprint"></i> User Identity</div>
+              <div class="cp-section-sub">Credentials and subscription details</div>
+            </div>
+          </div>
+
+          <div class="cp-field-grid">
+            <div class="cp-field">
+              <label for="nl-label"><i class="ti ti-user"></i> Username / Email</label>
+              <input class="cp-input-full" id="nl-label" placeholder="Optional · generated automatically if empty" autocomplete="off">
+            </div>
+            <div class="cp-field">
+              <label for="nl-client-uuid"><i class="ti ti-fingerprint"></i> Client UUID <span class="cp-optional">OPTIONAL</span></label>
+              <input class="cp-input-full cp-mono-input" id="nl-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="36" placeholder="32 hex characters or standard UUID">
+              <small>Leave empty to generate automatically. One UUID is shared by this User across selected Inbounds.</small>
+            </div>
+            <div class="cp-field">
+              <label for="nl-custom-uid"><i class="ti ti-chart-donut"></i> Xray Stats Tag <span class="cp-optional">OPTIONAL</span></label>
+              <input class="cp-input-full cp-mono-input" id="nl-custom-uid" dir="ltr" placeholder="e.g. telegram-12345-iran5090" maxlength="64">
+              <small>Statistics label only; it does not change the Client UUID or connection credential.</small>
+            </div>
+            <div class="cp-field">
+              <label for="nl-note"><i class="ti ti-notes"></i> Note</label>
+              <input class="cp-input-full" id="nl-note" placeholder="Optional internal note">
+            </div>
+            <div class="cp-field cp-field-full">
+              <label for="nl-token"><i class="ti ti-key"></i> Subscription Token</label>
+              <input class="cp-input-full cp-mono-input" id="nl-token" dir="ltr" placeholder="Optional · e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}">
+              <div class="chip-row cp-token-presets">
+                <span class="chip" onclick="document.getElementById('nl-token').value='OMIDIRAN'">OMIDIRAN</span>
+                <span class="chip" onclick="document.getElementById('nl-token').value='VIP'">VIP</span>
+                <span class="chip" onclick="document.getElementById('nl-token').value='FREE'">FREE</span>
+                <span class="chip" onclick="document.getElementById('nl-token').value=''">Clear</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="cp-section cp-limits-section">
+          <div class="cp-section-heading">
+            <span class="cp-section-number">03</span>
+            <div class="cp-section-heading-copy">
+              <div class="cp-section-title"><i class="ti ti-sliders-horizontal"></i> Account Limits</div>
+              <div class="cp-section-sub">Set traffic, duration, device and speed limits</div>
+            </div>
+          </div>
+
+          <div class="cp-limits-grid">
+            <div class="cp-limit-card">
+              <div class="cp-limit-title"><i class="ti ti-database"></i> Traffic Quota</div>
+              <div class="cp-setting-inputs">
+                <input class="cp-input-full" id="nl-val" type="number" min="0" step="0.1" placeholder="0 = Unlimited" value="1">
+                <select class="cp-input-full fs" id="nl-unit"><option value="GB" selected>GB</option><option value="MB">MB</option></select>
+              </div>
+              <div class="chip-row" id="quota-chips">
+                <span class="chip" onclick="setQuota(0,'GB',this)">Unlimited</span>
+                <span class="chip" onclick="setQuota(500,'MB',this)">500 MB</span>
+                <span class="chip active" onclick="setQuota(1,'GB',this)">1 GB</span>
+                <span class="chip" onclick="setQuota(5,'GB',this)">5 GB</span>
+                <span class="chip" onclick="setQuota(10,'GB',this)">10 GB</span>
+                <span class="chip" onclick="setQuota(50,'GB',this)">50 GB</span>
+              </div>
+            </div>
+
+            <div class="cp-limit-card">
+              <div class="cp-limit-title"><i class="ti ti-calendar-clock"></i> Expiry</div>
+              <input class="cp-input-full" id="nl-exp" type="number" min="0" step="1" value="30" placeholder="0 = Unlimited">
+              <div class="chip-row" id="exp-chips">
+                <span class="chip" onclick="setExpiry(0,this)">Unlimited</span>
+                <span class="chip" onclick="setExpiry(7,this)">7 days</span>
+                <span class="chip active" onclick="setExpiry(30,this)">30 days</span>
+                <span class="chip" onclick="setExpiry(90,this)">90 days</span>
+              </div>
+            </div>
+
+            <div class="cp-limit-card">
+              <div class="cp-limit-title"><i class="ti ti-devices"></i> Concurrent IP Limit</div>
+              <input class="cp-input-full" id="nl-iplimit" type="number" min="0" step="1" placeholder="0 = Unlimited" value="0">
+              <div class="chip-row" id="iplimit-chips">
+                <span class="chip active" onclick="setIpLimit(0,this)">Unlimited</span>
+                <span class="chip" onclick="setIpLimit(1,this)">1 device</span>
+                <span class="chip" onclick="setIpLimit(2,this)">2 devices</span>
+                <span class="chip" onclick="setIpLimit(5,this)">5 devices</span>
+              </div>
+            </div>
+
+            <div class="cp-limit-card">
+              <div class="cp-limit-title"><i class="ti ti-gauge"></i> Speed Limit</div>
+              <div class="cp-setting-inputs cp-speed-inputs">
+                <input class="cp-input-full" id="nl-speed" type="number" min="0" step="0.5" placeholder="0 = Unlimited" value="0">
+                <select class="fs" id="nl-speed-unit">
+                  <option value="MBIT" selected>Mbps</option>
+                  <option value="KB">KB/s</option>
+                  <option value="MB">MB/s</option>
+                </select>
+              </div>
+              <div class="chip-row" id="speed-chips">
+                <span class="chip active" onclick="setSpeedLimit(0,this)">Unlimited</span>
+                <span class="chip" onclick="setSpeedLimit(1,this)">1 Mbps</span>
+                <span class="chip" onclick="setSpeedLimit(5,this)">5 Mbps</span>
+                <span class="chip" onclick="setSpeedLimit(10,this)">10 Mbps</span>
+                <span class="chip" onclick="setSpeedLimit(25,this)">25 Mbps</span>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-      <div class="cp-block mb16">
-        <div class="cp-block-label"><i class="ti ti-gauge"></i> Traffic Quota</div>
-        <div class="cp-quota-inputs">
-          <input class="cp-input-full" id="nl-val" type="number" min="0" step="0.1" placeholder="0 = Unlimited">
-          <select class="cp-input-full fs" id="nl-unit"><option value="GB">GB</option><option value="MB" selected>MB</option></select>
-        </div>
-        <div class="chip-row" id="quota-chips">
-          <span class="chip" onclick="setQuota(0,'GB',this)">Unlimited</span>
-          <span class="chip" onclick="setQuota(500,'MB',this)">500 MB</span>
-          <span class="chip active" onclick="setQuota(1,'GB',this)">1 GB</span>
-          <span class="chip" onclick="setQuota(5,'GB',this)">5 GB</span>
-          <span class="chip" onclick="setQuota(10,'GB',this)">10 GB</span>
-          <span class="chip" onclick="setQuota(50,'GB',this)">50 GB</span>
-        </div>
-      </div>
-      
-      
-      
-      <div class="cp-row mb16">
-        
-        <div class="cp-block">
-          <div class="cp-block-label"><i class="ti ti-users"></i> Concurrent IP / user limit</div>
-          <input class="cp-input-full" id="nl-iplimit" type="number" min="0" step="1" placeholder="0 = Unlimited" value="0">
-          <div class="chip-row" id="iplimit-chips">
-            <span class="chip active" onclick="setIpLimit(0,this)">Unlimited</span>
-            <span class="chip" onclick="setIpLimit(1,this)">1 user</span>
-            <span class="chip" onclick="setIpLimit(2,this)">2 users</span>
-            <span class="chip" onclick="setIpLimit(5,this)">5 users</span>
-          </div>
-        </div>
-      </div>
-      <div class="cp-row mb16">
-        <div class="cp-block" style="flex:1">
-          <div class="cp-block-label"><i class="ti ti-gauge"></i> Speed Limit</div>
-          <div class="form-row">
-            <input class="cp-input-full" id="nl-speed" type="number" min="0" step="0.5" placeholder="0 = Unlimited" value="0" style="flex:1">
-            <select class="fs" id="nl-speed-unit" style="flex:0 0 100px">
-              <option value="MBIT" selected>Mbps</option>
-              <option value="KB">KB/s</option>
-              <option value="MB">MB/s</option>
-            </select>
-          </div>
-          <div class="chip-row" id="speed-chips">
-            <span class="chip active" onclick="setSpeedLimit(0,this)">Unlimited</span>
-            <span class="chip" onclick="setSpeedLimit(1,this)">1 Mbps</span>
-            <span class="chip" onclick="setSpeedLimit(5,this)">5 Mbps</span>
-            <span class="chip" onclick="setSpeedLimit(10,this)">10 Mbps</span>
-            <span class="chip" onclick="setSpeedLimit(25,this)">25 Mbps</span>
-          </div>
-        </div>
-      </div>
+
       <div class="cp-footer">
-        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> UUID / credentials are generated automatically. Protocol and transport are inherited from the selected inbound.</div>
-        <button class="cp-submit-btn" onclick="createLink()"><i class="ti ti-user-plus"></i> Add User</button>
+        <div class="cp-footer-note"><i class="ti ti-shield-check"></i> Leave Client UUID blank for secure automatic generation. Protocol credentials are created consistently for all selected Inbounds.</div>
+        <button class="cp-submit-btn" id="nl-create-submit" onclick="createLink()"><i class="ti ti-user-plus"></i> Add User</button>
       </div>
     </div>
   </div>
@@ -1750,7 +1786,8 @@ async function loadLinks(){
     grid.innerHTML=grouped.map(([userId,userProfiles])=>{
       const first=userProfiles[0];
       const label=first.label||first.email||'User';
-      const customUid=first.custom_uid||'—';
+      const clientUuid=first.client_uuid||first.uuid||'—';
+      const shortClientUuid=clientUuid==='—'?'—':clientUuid.slice(0,8)+'…';
       const subToken=first.user_sub_token||first.sub_token||'—';
       const used=Number(first.user_used_bytes??userProfiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0));
       const limit=Number(first.user_limit_bytes??first.limit_bytes)||0;
@@ -1777,7 +1814,7 @@ async function loadLinks(){
           '<div class="user-group-title">'+esc(label)+'</div>' +
           '<div class="user-group-meta"><span class="cfg-sub-tag"><i class="ti ti-network"></i> '+userProfiles.length+' Inbound(s)</span>' +
           '<span class="cfg-sub-tag"><i class="ti ti-circle-check"></i> '+activeProfiles+' active</span>' +
-          '<span class="cfg-sub-tag"><i class="ti ti-fingerprint"></i> UID: '+esc(customUid)+'</span></div></div>' +
+          '<span class="cfg-sub-tag" title="'+esc(clientUuid)+'"><i class="ti ti-fingerprint"></i> UUID: '+esc(shortClientUuid)+'</span></div></div>' +
           '<div class="user-group-status '+(userEnabled?'enabled':'disabled')+'">'+(userEnabled?'ENABLED':'DISABLED')+'</div>' +
         '</header>' +
         '<div class="user-account-summary">' +
@@ -1819,6 +1856,7 @@ async function loadLinks(){
 async function createLink(){
   const label=document.getElementById('nl-label').value.trim();
   const custom_uid=document.getElementById('nl-custom-uid').value.trim();
+  const client_uuid=document.getElementById('nl-client-uuid').value.trim();
   const inbound_ids=Array.from(document.querySelectorAll('input[name="nl-inbounds"]:checked')).map(input=>input.value);
   if(!inbound_ids.length){toast('Select at least one Inbound','err');return;}
   const val=document.getElementById('nl-val').value;
@@ -1831,12 +1869,12 @@ async function createLink(){
   const sub_token=document.getElementById('nl-token').value.trim();
   try{
     const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      inbound_ids,email:label,custom_uid,limit_value:val||0,limit_unit:unit,
+      inbound_ids,email:label,custom_uid,client_uuid,limit_value:val||0,limit_unit:unit,
       expires_days:exp||0,note,ip_limit,speed_limit_value,speed_limit_unit,sub_token
     })});
     const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.detail||'User creation failed');
-    ['nl-label','nl-custom-uid','nl-val','nl-exp','nl-note','nl-token'].forEach(id=>{
+    ['nl-label','nl-client-uuid','nl-custom-uid','nl-val','nl-exp','nl-note','nl-token'].forEach(id=>{
       const field=document.getElementById(id);if(field)field.value='';
     });
     document.getElementById('nl-iplimit').value='0';
