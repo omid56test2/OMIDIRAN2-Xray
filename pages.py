@@ -661,7 +661,7 @@ __DASHBOARD_CSS__
       <div class="cp-row mb16">
         <div class="cp-block">
           <div class="cp-block-label"><i class="ti ti-route"></i> Public port</div>
-          <input class="cp-input-full" id="in-port" type="number" min="1" max="65535" value="443">
+          <input class="cp-input-full" id="in-port" type="number" min="443" max="443" value="443" readonly title="Current public ingress port">
         </div>
         <div class="cp-block">
           <div class="cp-block-label"><i class="ti ti-fingerprint"></i> uTLS fingerprint</div>
@@ -1998,6 +1998,11 @@ function openEditLink(uuid){
   document.getElementById('el-fp').value=l.fingerprint||'chrome';
   document.getElementById('el-alpn').value=l.alpn||'';
   document.getElementById('el-port').value=l.port||443;
+  const inboundManaged=!!l.inbound_id;
+  ['el-fp','el-alpn','el-port'].forEach(id=>{
+    const field=document.getElementById(id);
+    if(field)field.disabled=inboundManaged;
+  });
   document.getElementById('el-iplimit').value=l.ip_limit||0;
   if(!l.speed_limit_bytes){document.getElementById('el-speed').value='0';document.getElementById('el-speed-unit').value='MBIT';}
   else{document.getElementById('el-speed').value=(l.speed_limit_bytes*8/1024/1024).toFixed(2);document.getElementById('el-speed-unit').value='MBIT';}
