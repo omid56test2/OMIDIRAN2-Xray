@@ -1299,6 +1299,15 @@ function expChip(exp,expired){
   if(d<=3)return `<span class="exp-chip ec-warn"><i class="ti ti-alert-triangle"></i> ${d} days remaining</span>`;
   return `<span class="exp-chip ec-ok"><i class="ti ti-calendar-check"></i> ${d} days remaining</span>`;
 }
+function updateProtocolDistribution(profiles){
+  if(!ch2||!ch2.data||!ch2.data.datasets||!ch2.data.datasets[0])return;
+  const keys=['vless-ws','vmess-ws','trojan-ws','shadowsocks-ws'];
+  ch2.data.labels=['VLESS · WS','VMess · WS','Trojan · WS','Shadowsocks · WS'];
+  ch2.data.datasets[0].data=keys.map(key=>
+    (profiles||[]).filter(profile=>String(profile.protocol||'')===key).length
+  );
+  ch2.update('none');
+}
 function protoBadge(p){
   const m={
     'vless-ws':['VLESS · WS','pc-ws'],
@@ -1312,7 +1321,8 @@ function protoBadge(p){
     'trojan-xhttp-stream-up':['Trojan · XHTTP · stream-up','pc-xhttp'],
     'shadowsocks-ws':['Shadowsocks · WS','pc-ws']
   };
-  const v=m[p]||[String(p||'Unknown protocol'),'pc-ws'];
+  const aliases={vless:'vless-ws',vmess:'vmess-ws',trojan:'trojan-ws',shadowsocks:'shadowsocks-ws'};
+  const v=m[p]||m[aliases[p]]||[String(p||'Unknown protocol'),'pc-ws'];
   return `<span class="proto-chip ${v[1]}">${v[0]}</span>`;
 }
 async function checkAuth(){try{const r=await fetch('/api/me');const d=await r.json();if(!d.authenticated)location.href='/login';}catch(e){location.href='/login'}}
@@ -1582,6 +1592,7 @@ async function loadErrs(){
 }
 function lgSrc(t){
   t=String(t||'app').toLowerCase();
+  if(t.indexOf('shadowsocks')>=0||t==='ss')return 'Shadowsocks';
   for(const k of ['vless','vmess','trojan','xhttp'])if(t.indexOf(k)>=0)return k.toUpperCase();
   return t==='app'?'APP':t.toUpperCase();
 }
@@ -1706,6 +1717,7 @@ async function loadInbounds(){
         </div>
       </article>`;
     }).join('');
+    applyUiLang();
   }catch(e){console.error(e)}
 }
 async function loadLinks(){
@@ -1717,6 +1729,7 @@ async function loadLinks(){
     const {inbounds=[]}=await ir.json();
     allSubsList=subs;allLinksList=links;allInboundsList=inbounds;
     renderInboundChoices(inbounds);
+    updateProtocolDistribution(links);
 
     const nlSub=document.getElementById('nl-sub');
     const oldVal=nlSub.value;
@@ -1823,6 +1836,7 @@ async function loadLinks(){
       const used=profiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0);
       return `<div class="sr"><span class="sr-k" style="gap:5px"><i class="ti ti-user" style="color:var(--green)"></i>${esc(label)} <small>· ${profiles.length} profile(s)</small></span><span class="sr-v" style="font-size:10px">${fmtB(used)} used</span></div>`;
     }).join('');
+    applyUiLang();
   }catch(e){console.error(e)}
 }
 async function createLink(){
@@ -2399,9 +2413,9 @@ function initCharts(){
 
   ch2=new Chart(document.getElementById('ch2'),{
     type:'doughnut',
-    data:{labels:['VLESS','XHTTP','HTTP'],datasets:[{
-      data:[55,35,10],
-      backgroundColor:['#3B82F6','#10B981','#8B5CF6'],
+    data:{labels:['VLESS · WS','VMess · WS','Trojan · WS','Shadowsocks · WS'],datasets:[{
+      data:[0,0,0,0],
+      backgroundColor:['#3B82F6','#06B6D4','#F59E0B','#10B981'],
       borderColor:'transparent',
       borderWidth:0,hoverOffset:8,borderRadius:4,spacing:3
     }]},
