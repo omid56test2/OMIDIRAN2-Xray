@@ -44,7 +44,7 @@ class NativeRelayCryptoTests(unittest.TestCase):
             "proxy.example.test", "b" * 43
         )
         match = re.search(
-            r'<script nonce="[^"]+">([\\s\\S]*?)</script>',
+            r'<script nonce="[^"]+">([\s\S]*?)</script>',
             html,
         )
         self.assertIsNotNone(match, "rendered bridge script was not found")
