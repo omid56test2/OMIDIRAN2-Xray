@@ -1,4 +1,4 @@
-"""Static and shell-syntax checks for the opt-in Telegram WEB proxy container stack."""
+"""Static and shell-syntax checks for the Telegram WEB proxy container stack."""
 from __future__ import annotations
 
 import os
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run-container.sh"
 DOCKERFILE = ROOT / "Dockerfile"
 HOST_DETECTOR = ROOT / "scripts" / "detect-public-host.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "webproxy-container.yml"
 
 
 class WebProxyContainerTests(unittest.TestCase):
@@ -20,6 +21,7 @@ class WebProxyContainerTests(unittest.TestCase):
     def setUpClass(cls):
         cls.script = SCRIPT.read_text(encoding="utf-8")
         cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+        cls.workflow = WORKFLOW.read_text(encoding="utf-8")
 
     def test_container_supervisor_has_valid_bash_syntax(self):
         bash = shutil.which("bash")
@@ -71,6 +73,21 @@ class WebProxyContainerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "proxy.example.com")
+
+    def test_verified_image_is_published_to_ghcr_after_smoke_test(self):
+        self.assertIn("packages: write", self.workflow)
+        self.assertIn("secrets.GITHUB_TOKEN", self.workflow)
+        self.assertIn("ghcr.io/omid56test2/omidiran2-xray", self.workflow)
+        self.assertIn('IMMUTABLE_TAG="sha-${GITHUB_SHA}"', self.workflow)
+        self.assertIn('"${IMAGE}:local-preview"', self.workflow)
+        self.assertIn('docker push "${IMAGE}:${IMMUTABLE_TAG}"', self.workflow)
+        self.assertIn('docker push "${IMAGE}:local-preview"', self.workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch'", self.workflow)
+        self.assertLess(
+            self.workflow.index("name: Smoke test unchanged default panel startup"),
+            self.workflow.index("name: Publish tested image to GitHub Container Registry"),
+        )
+        self.assertIn("scripts/detect-public-host.py", self.workflow)
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
