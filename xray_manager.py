@@ -171,7 +171,9 @@ class XrayManager:
 
     @staticmethod
     def _xray_user(uid: str, link: dict[str, Any], family: str) -> dict[str, Any]:
-        email = XrayManager._email(uid)
+        # Optional user-defined UID is also the Xray StatsService email key.
+        # Keep a generated per-profile fallback for old accounts without one.
+        email = str(link.get("custom_uid") or XrayManager._email(uid)).strip()[:64]
         if family == "trojan":
             return {
                 "password": str(link.get("password") or uid),
