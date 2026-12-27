@@ -1,57 +1,53 @@
 # OMIDIRAN2 Inbounds, Users, and Telegram WEB Proxy Plan
 
-Branch: `feature/inbounds-users-webproxy`  
+Branch: `staging/inbounds-ws-validation`  
 Base: `xray-migration`
 
-## Current branch implementation status
+## Current implementation status
 
-- Persistent `inbounds` state and deterministic migration are implemented. Existing user UUIDs, Trojan passwords, subscription tokens, quotas, expiry dates and traffic counters are preserved.
-- The panel has separate Inbounds and Users sections and authenticated `/api/inbounds` and `/api/users` APIs. New Inbounds are restricted to four protocol choices: VLESS, VMess, Trojan and Shadowsocks, all over WebSocket. Existing XHTTP records remain readable for backwards compatibility but are no longer selectable for new Inbounds. Legacy `/api/links` and public subscription paths remain available.
-- For VLESS/VMess/Trojan/Shadowsocks WebSocket profiles, Xray Core dynamically creates private loopback listeners and reconciles each user's access using HandlerService. CI has passed the real client-to-TCP-echo smoke test for all four protocols. Shadowsocks uses classic AEAD (`aes-256-gcm`) with per-user credentials; see `docs/CLIENT_COMPATIBILITY.md` for SIP002 client-import limits.
-- Shadowsocks users receive SIP002 links with explicit `v2ray-plugin` options (`mode=websocket`, public `host`, `/ws/shadowsocks/{user-id}` `path`, `tls`, and `mux=0`) so compatible clients such as v2rayN can import the transport settings. The panel exposes that exact WebSocket route and keeps `/shadowsocks/{user-id}` as a legacy alias. New listeners do not move existing listener ports.
-- All public profiles still use the current Altare HTTPS/443 ingress. The port shown in an Inbound profile is the shared public edge port, not the private Xray listener port.
-- Legacy XHTTP records remain readable through the existing Python adapter for backward compatibility. New inbound creation is WebSocket-only: HTTPUpgrade is explicitly out of scope. Telegram WEB is a separate, unimplemented future feature.
-- This is still a draft feature branch. Nothing has been merged to `xray-migration`, no release image has been published from this branch, and no Altare service or `/data` volume has been changed.
-## Product goals
+- Persistent Inbounds and deterministic migration are implemented. Existing protocol credentials, UUIDs, Trojan/SS passwords, subscription tokens, quotas, expiry values and traffic counters are preserved during migration.
+- Exactly four system-managed Inbounds are seeded at startup: VLESS-WS, VMess-WS, Trojan-WS and Shadowsocks-WS. They have stable IDs, TLS on the shared public port 443, fixed public WebSocket paths and read-only metadata.
+- The authenticated `GET /api/inbounds` endpoint returns only those four built-in profiles. Create, edit, enable/disable and delete operations on `/api/inbounds` are rejected with HTTP 403. The dashboard renders centered, responsive read-only detail cards; it does not offer Inbound creation or mutation controls.
+- Legacy XHTTP records and routes remain readable for backward compatibility. They are not shown as selectable new Inbounds. New user creation accepts only the four built-in WebSocket protocols. HTTPUpgrade is explicitly out of scope.
+- One logical User may own any combination of the four Inbounds. Each selected Inbound receives its own protocol-specific profile record and credential, all linked by one `user_group_id`. The user can add another built-in Inbound later or remove an individual profile while retaining at least one.
+- Shared user identity and policy settings (label, custom UID, note, quota limit, expiry, IP limit and speed limit) are synchronized across that user's profiles. Enable/disable state and traffic counters remain per profile. The UI shows the separate per-profile usage values.
+- The optional custom UID is a unique, case-insensitive Xray StatsService identity (Xray user `email`) and is also added to the client profile remark. The real VLESS/VMess UUID, Trojan password and Shadowsocks password remain generated independently and securely.
+- The generic `client_link` field identifies the real generated link for all protocols. The old `vless_link` response field remains as a backwards-compatible alias and must not be used to infer the protocol.
+- Xray Core dynamically creates private loopback listeners and reconciles each profile using HandlerService. CI smoke tests exercise all four protocol clients through WebSocket to a TCP echo endpoint.
+- Shadowsocks uses classic AEAD `aes-256-gcm` and SIP002 links with explicit `v2ray-plugin` options: `mode=websocket`, public `host`, `/ws/shadowsocks/{UUID}` path, `tls` and `mux=0`. The matching public WebSocket route is registered; the older `/shadowsocks/{UUID}` route remains as a compatibility alias.
+- The public Inbound detail cards display host, public port, WebSocket transport, TLS/SNI, fingerprint, ALPN, authentication/encryption mode, exact public path template and the Shadowsocks plugin/cipher settings where applicable.
+- All public profiles use the current Altare HTTPS/443 ingress. Xray API and private listeners remain loopback-only; Docker exposes only the management app port 8000.
 
-1. Replace the visible **Configurations** section with **Inbounds**.
-2. Add a separate **Users** section. A user belongs to exactly one inbound and keeps per-user quota, expiry, IP limit, speed limit, activation, traffic counters, link/QR sharing, and usage reset.
-3. Keep the current Neon Arena / Daylight HUD visual system unchanged. New screens must reuse existing dashboard classes, theme variables, responsive patterns, language toggles, and current `gaming_skin.py` injection. Do not redesign or replace the current CSS/theme layers.
-4. Add Telegram's actual **WEB proxy** type as a dedicated relay feature, not as a renamed generic HTTP proxy.
+## Backward compatibility
 
-## Existing implementation facts
+- Existing `/data/gateway_state.json`, `LINKS`, `SUBS`, UUIDs, passwords, usage counters and public subscription paths remain supported.
+- Existing link records are assigned to the matching built-in WebSocket Inbound at startup without regenerating credentials or resetting traffic.
+- Old XHTTP records remain associated with their legacy adapter and are not rewritten as WebSocket profiles.
+- Legacy `/api/links` endpoints remain available for existing consumers, but new link creation is routed through one of the four fixed built-in WebSocket Inbounds. Unsupported transports are rejected.
 
-- Existing persistent state is `/data/gateway_state.json`, with `links` and `subs`.
-- Existing records in `LINKS` already hold user-like fields: UUID, label, active state, quota, expiry, IP limit, speed limit, traffic counters, protocol and link material.
-- Existing user records are consumed by subscriptions, groups, public pages, the Telegram bot, relay handlers and usage accounting. They must not be renamed or discarded in a breaking migration.
-- The current UI offers exactly four new Inbound choices: VLESS, VMess, Trojan and Shadowsocks, all over WebSocket. Previously stored XHTTP records are retained only for backward compatibility.
-- The feature branch provisions one private loopback Xray WebSocket inbound per enabled VLESS, VMess, Trojan or Shadowsocks profile. The four protocols are bridged to their assigned native Xray listeners. Legacy XHTTP records remain on the existing Python adapter and are not offered for new profiles.
-- The current `/proxy/{target_url:path}` route is a generic HTTP forwarder, not Telegram WEB proxy. It must not be exposed as a public unrestricted proxy.
-- Docker still exposes only the management web app port (8000). Xray API and per-profile WS listeners bind to loopback; the old VLESS WS listener retains `127.0.0.1:10001/vless` for compatibility. The Altare public ingress remains the shared HTTPS/443 edge.
+## Inbound profiles
 
-## Data model and backward compatibility
+The only selectable new Inbounds are:
 
-- Add a persistent `inbounds` collection. Each inbound has a stable ID/tag, display remark, proxy protocol, transport method, transport security, public port/host, transport-specific settings, enabled state and timestamps.
-- Keep `LINKS` as the compatibility store for now; expose it as **Users** in the product/API layer. Add `inbound_id` to each user record.
-- Existing records are migrated into automatically-created legacy inbound profiles grouped by compatible protocol, transport and listener settings. Keep UUIDs, passwords, links, groups, quotas, expiry dates, counters and all current data unchanged.
-- Existing `/api/links`, subscription URLs, public pages and Telegram bot helpers remain supported while new `/api/inbounds` and `/api/users` interfaces are introduced.
-- Never delete or regenerate a user's UUID, Trojan password, subscription token or traffic history during migration.
+1. VLESS + WebSocket
+2. VMess + WebSocket
+3. Trojan + WebSocket
+4. Shadowsocks + WebSocket
 
-## Inbound editor
+They are seeded automatically, have stable IDs and are read-only. Their protocol, transport, TLS, public port, host/path contract and Shadowsocks cipher cannot be changed through the panel API or dashboard. Creating future custom Inbounds is a separate planned feature and is not part of this phase.
 
-New Inbound creation is intentionally WebSocket-only. The four supported choices are VLESS-WS, VMess-WS, Trojan-WS and Shadowsocks-WS. HTTPUpgrade is not planned or wanted for this project. Keep the existing transport/security validation and preserve old XHTTP records only as a backward-compatibility path; do not add new XHTTP or HTTPUpgrade choices to the Inbound editor.
+## Users
 
-## Users screen
-
-- Add User modal: inbound selector, optional email/name (empty means a generated unique name), and the existing quota/expiry/IP-limit/speed-limit controls.
-- User cards/table: inbound, identity, enabled/disabled, expiry, used/remaining traffic, IP sessions/limit, speed limit and active connections.
-- Actions: edit, enable/disable, reset usage, copy link, copy subscription, QR, revoke/delete.
-- Validate unique generated emails within the selected inbound. Never allow a user to be silently assigned to an incompatible inbound.
-- Users should inherit protocol and transport from the inbound; the UI must not create a contradictory per-user protocol.
+- The Add User form allows selecting one or more of the four built-in Inbounds.
+- Each selected protocol gets its own client credential and link under one logical User. The user can add any unassigned Inbound from the same user card later.
+- Custom UID / Xray Stats tag is optional, unique across logical users and at most 64 characters. It is not the protocol UUID or password.
+- Label, custom UID, note, quota limit, expiry, IP limit and speed limit are synchronized across the User's protocol profiles.
+- Traffic counters, individual profile activation, link/QR sharing, per-profile deletion and usage reset remain per profile. Users cannot be left with zero profiles; deleting the logical User removes all of its profiles.
+- The UI displays each profile's protocol name, Inbound, resolved WebSocket path, profile UUID, usage and expiry. It uses `client_link` for copy/QR actions, retaining the old API alias only for compatibility.
 
 ## Telegram WEB proxy
 
-Telegram WEB is a distinct MTProxy carrier. The reference server protocol uses a Telegram-side WebView transport, a same-origin HTTPS/WebSocket carrier, multiplexed logical streams and a relay to a stock MTProxy. It is not equivalent to ordinary HTTP CONNECT, SOCKS5, or the existing `/proxy/{target_url}` endpoint.
+Telegram WEB is a distinct MTProxy carrier. It is not equivalent to ordinary HTTP CONNECT, SOCKS5, or the existing `/proxy/{target_url:path}` endpoint. It remains a separate, unimplemented future feature.
 
 Reference implementation and protocol:
 - https://github.com/telegramdesktop/tproxy-server
@@ -61,23 +57,25 @@ Before enabling it in the panel, verify hosting constraints: public TLS hostname
 
 ## UI preservation rules
 
-- Preserve existing HTML theme tokens, dashboard CSS, logo, fonts, language handling, light/dark modes, mobile behavior, and both skin injectors.
-- Reuse existing `topbar`, `card`, `create-panel`, `cfg-card`, `modal-v2`, buttons, badges, and spacing patterns.
-- UI work should be additive: new sections, cards and JS functions; no wholesale CSS replacement and no visual-layer refactor.
+- Preserve existing HTML theme tokens, dashboard CSS, logo, fonts, language handling, light/dark modes, mobile behavior and both skin injectors.
+- Reuse existing dashboard components and visual patterns. The new Inbounds cards are centered, use a responsive two-column desktop / single-column mobile layout, and wrap long host/path values rather than clipping them.
 - Keep stable IDs or provide compatibility aliases for existing JavaScript loaders and timers.
+- Do not expose Inbound create/edit/delete controls in the Inbounds view.
 
-## Implementation sequence and acceptance gates
+## Validation and release gates
 
-1. **State/API compatibility:** inbound data model, deterministic migration for existing links, authenticated inbound CRUD, user API facade, unit tests. Verify the old state can load and save without changing any existing user/link data.
-2. **Panel UI:** Inbounds list/create/details and separate Users list/create/edit/actions. Reuse current skin. Verify RTL/LTR, dark/light and mobile layouts.
-3. **Runtime integration:** VLESS/VMess/Trojan/Shadowsocks WebSocket multi-inbound routing and HandlerService user reconciliation are implemented in this branch. CI exercises all four protocols through real Xray clients to TCP echo. Quota/expiry/IP-limit/speed-limit/reconnect regression coverage and manual client imports remain release gates.
-4. **Transport scope:** WebSocket only. HTTPUpgrade is explicitly out of scope and must not be added to the Inbound editor or future implementation checklist. Legacy XHTTP data stays readable only for backward compatibility.
-5. **Telegram WEB:** not yet implemented. It needs a same-origin HTTPS/WebSocket bridge, bounded multiplexed sessions, and a private stock MTProxy backend. The upstream `telegramdesktop/tproxy-server` repository had no declared license in the reviewed GitHub metadata; do not vendor its source until licensing and hosting requirements are reviewed.
-6. **Release:** full CI, Docker build and staging smoke tests. Production Altare app and its `/data` volume are not changed by this feature branch.
+1. **Data migration:** verify all four built-in profiles are seeded idempotently; legacy users keep credentials, subscriptions, quota, expiry and counters; XHTTP records remain readable.
+2. **Users API:** create one logical user with multiple Inbounds, add later Inbounds, reject duplicates/unknown IDs, synchronize shared policy fields and keep protocol-specific links correct.
+3. **Protocol correctness:** verify VLESS, VMess, Trojan and Shadowsocks all use their own URI scheme and WebSocket route; in particular, Shadowsocks must generate `ss://`, never `vless://`.
+4. **Read-only Inbounds:** confirm POST/PATCH/DELETE return 403 and only the four built-in profiles appear in the selector.
+5. **Dashboard:** run inline JavaScript syntax checks and verify responsive, unclipped Inbound detail cards and grouped User cards.
+6. **Staging:** build and test the Docker image, then create a new Altare Docker App with a separate empty `/data` volume, distinct admin credentials and no Production bot token/state. Verify public TLS/WebSocket ingress and manual v2rayN import/connectivity.
+7. **Production:** do not merge the Draft PR, switch traffic or modify the Production app/data volume until staging passes panel login, persistence, real client tests, quota/expiry/IP-limit/concurrency and load checks.
 
 ## Non-goals
 
-- No production deployment from this branch.
-- No removal of legacy endpoints or state keys in the first release.
-- No visual redesign.
-- No claim that a transport is supported until the actual listener/relay and its client handshake are tested.
+- No Production deployment from this branch.
+- No HTTPUpgrade support or selectable HTTPUpgrade options.
+- No new XHTTP profiles; old XHTTP data remains read-only compatibility.
+- No Telegram WEB implementation in this phase.
+- No claim that public edge TLS/WebSocket connectivity is validated until it is tested through the actual Altare staging hostname.
