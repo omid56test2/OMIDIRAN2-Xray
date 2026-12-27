@@ -49,6 +49,8 @@ MAX_PENDING_PER_SESSION = 32 * 1024 * 1024
 MAX_PENDING_ITEMS_PER_STREAM = 4096
 MAX_PENDING_ITEMS_PER_SESSION = 16384
 SESSION_TTL_SECONDS = 300
+MAX_LIVE_SESSIONS = 2048
+MAX_SESSIONS_PER_USER = 8
 HANDSHAKE_TIMEOUT_SECONDS = 15
 BACKEND_CONNECT_TIMEOUT_SECONDS = 8
 BACKEND_WRITE_TIMEOUT_SECONDS = 30
@@ -676,13 +678,17 @@ class SessionRegistry:
         backend_port: int,
         on_bytes: BytesCallback | None = None,
         is_authorized: Callable[[str], bool] | None = None,
-    ) -> RelaySession:
+    ) -> RelaySession | None:
         token = create_session_token(self.signing_key(), host)
         session = RelaySession(
             token, user_id, user_secret, backend_secret, backend_host, backend_port,
             on_bytes=on_bytes, is_authorized=is_authorized,
         )
         async with self._lock:
+            if len(self._sessions) >= MAX_LIVE_SESSIONS:
+                return None
+            if sum(1 for current in self._sessions.values() if current.user_id == str(user_id)) >= MAX_SESSIONS_PER_USER:
+                return None
             self._sessions[token] = session
         return session
 
