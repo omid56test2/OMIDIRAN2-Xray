@@ -43,7 +43,8 @@ class AdminCredentialChangeTests(unittest.IsolatedAsyncioTestCase):
         self.original_auth = dict(main.AUTH)
         main.AUTH["username"] = "old-admin"
         main.AUTH["password_hash"] = main.hash_password("OldPassword123")
-        self.save_patch = patch("main.save_state", new=AsyncMock())
+        self.save_mock = AsyncMock()
+        self.save_patch = patch("main.save_state", new=self.save_mock)
         self.activity_patch = patch("main.log_activity")
         self.save_patch.start()
         self.activity_patch.start()
@@ -79,7 +80,7 @@ class AdminCredentialChangeTests(unittest.IsolatedAsyncioTestCase):
         cookie = response.headers["set-cookie"]
         fresh_token = cookie.split("gateway_session=", 1)[1].split(";", 1)[0]
         self.assertTrue(await main.is_valid_session(fresh_token))
-        self.save_patch.return_value.assert_awaited_once()
+        self.save_mock.assert_awaited_once()
 
     async def test_wrong_current_username_is_rejected(self):
         with self.assertRaises(HTTPException) as raised:
