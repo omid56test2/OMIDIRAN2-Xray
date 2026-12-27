@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlencode
+from public_host import configured_public_host
 from collections import deque, defaultdict
 from pathlib import Path
 
@@ -291,7 +292,7 @@ def _load_or_create_secret() -> str:
 CONFIG = {
     "port": int(os.environ.get("PORT", 8000)),
     "secret": _load_or_create_secret(),
-    "host": os.environ.get("RAILWAY_PUBLIC_DOMAIN", "localhost"),
+    "host": configured_public_host() or "localhost",
 }
 
 app.add_middleware(
@@ -1085,15 +1086,23 @@ async def require_auth(request: Request):
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def get_host(request: Request | None = None) -> str:
-    """Resolve the public host from the request headers first, with the Railway domain as fallback.
-    The observed host is cached in CONFIG for callers that do not have a request object."""
+    """Resolve the canonical public host before considering ingress request headers.
+
+    Managed hosting ingress may replace Host/X-Forwarded-Host with an internal
+    node hostname. PUBLIC_HOSTNAME is set by the container entrypoint and is
+    authoritative for subscriptions and all generated Xray configuration links.
+    """
+    canonical = configured_public_host()
+    if canonical:
+        CONFIG["host"] = canonical
+        return canonical
     if request is not None:
         h = request.headers.get("x-forwarded-host") or request.headers.get("host")
         if h:
-            h = h.split(":")[0]
-            CONFIG["host"] = h  # Cache the last observed public host for request-less callers
+            h = h.split(",")[0].strip().split(":")[0]
+            CONFIG["host"] = h
             return h
-    return os.environ.get("RAILWAY_PUBLIC_DOMAIN", CONFIG["host"])
+    return CONFIG["host"]
 
 def get_scheme(request: Request | None = None) -> str:
     """Resolve the real request scheme (http/https), including proxy headers."""
@@ -1104,8 +1113,11 @@ def get_scheme(request: Request | None = None) -> str:
     return "https"  # Production fallback
 
 def get_public_origin(request: Request | None = None) -> str:
-    """Return the browser-visible origin, retaining a local/nonstandard port."""
+    """Return the browser-visible origin using the canonical host when available."""
     scheme = get_scheme(request)
+    canonical = configured_public_host()
+    if canonical:
+        return f"{scheme}://{canonical}"
     if request is not None:
         forwarded_host = request.headers.get("x-forwarded-host")
         raw_host = forwarded_host or request.headers.get("host")
