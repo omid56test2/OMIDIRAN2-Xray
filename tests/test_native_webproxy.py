@@ -105,6 +105,16 @@ class NativeRelayCryptoTests(unittest.TestCase):
         self.assertTrue(relay.verify_session_token(key, "proxy.example.test", session_token))
         self.assertFalse(relay.verify_session_token(key, "other.example.test", session_token))
 
+    def test_bridge_attaches_websocket_before_delivering_welcome(self):
+        # The Telegram Web Proxy client may open streams immediately after
+        # WELCOME. The server-side session must therefore already have its
+        # carrier attached before the bridge forwards that frame.
+        open_at = relay.BRIDGE_HTML.index("await openCarrier();")
+        welcome_at = relay.BRIDGE_HTML.index("deliver(welcome);")
+        self.assertLess(open_at, welcome_at)
+        self.assertIn("return new Promise((resolve,reject)=>{", relay.BRIDGE_HTML)
+        self.assertIn("websocket closed during setup", relay.BRIDGE_HTML)
+
     def test_bridge_releases_server_session_when_carrier_fails(self):
         html, _csp = relay.render_bridge_page(
             "proxy.example.test", "bootstrap-token-for-rendering"
