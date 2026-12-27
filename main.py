@@ -2625,18 +2625,19 @@ async def remove_user_inbound(user_id: str, inbound_id: str, _=Depends(require_a
 
 @app.patch("/api/users/{user_id}")
 async def update_user(user_id: str, request: Request, token=Depends(require_auth)):
-    # A legacy single-profile user keeps its original update endpoint behavior.
+    """Update shared settings for the logical user through any one profile."""
     async with LINKS_LOCK:
         profile_ids = [
             uid for uid, link in LINKS.items()
             if str(link.get("user_group_id") or uid) == user_id
         ]
-    if len(profile_ids) == 1 and profile_ids[0] == user_id:
-        return await update_link(user_id, request, token)
-    raise HTTPException(
-        status_code=400,
-        detail="Edit a selected protocol profile from the Users list. Inbound membership is managed separately.",
-    )
+    if not profile_ids and user_id in LINKS:
+        profile_ids = [user_id]
+    if not profile_ids:
+        raise HTTPException(status_code=404, detail="User not found")
+    # update_link propagates shared settings to all profiles in the group,
+    # while activity and traffic counters remain per-profile.
+    return await update_link(profile_ids[0], request, token)
 
 
 @app.delete("/api/users/{user_id}")
