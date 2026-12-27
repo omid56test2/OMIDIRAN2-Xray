@@ -188,8 +188,8 @@ def create_backend_handshake(dc_tag: int, dc_id: int, backend_secret: bytes) -> 
     material = bytes(nonce[8:56])
     reverse_material = material[::-1]
 
-    backend_out = AesCtr(material[:32], material[32:48])
-    backend_in = AesCtr(reverse_material[:32], reverse_material[32:48])
+    backend_out = AesCtr(_sha256(material[:32] + backend_secret), material[32:48])
+    backend_in = AesCtr(_sha256(reverse_material[:32] + backend_secret), reverse_material[32:48])
     encrypted = backend_out.update(bytes(nonce))
     wire = bytes(nonce[:56]) + encrypted[56:64]
     return BackendCrypto(handshake=wire, inbound=backend_in, outbound=backend_out)
