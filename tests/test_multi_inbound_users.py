@@ -250,7 +250,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(line.startswith("trojan://") for line in lines))
 
     async def test_shared_user_public_page_uses_original_branded_subscription_ui(self):
-        created = await main.create_user(make_request({
+        await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
             "email": "Branded subscription user",
             "sub_token": "OMID-PUBLIC",
@@ -265,11 +265,12 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         response = await main.subscription_single("OMID-PUBLIC", browser)
         html = response.body.decode("utf-8")
-        self.assertIn("OMID Network", html)
+        self.assertIn('class="sub-card" id="root"', html)
+        self.assertIn("usage-hero", html)
+        self.assertIn('const UUID = "OMID-PUBLIC";', html)
+        self.assertIn('/api/public/one/"+UUID', html)
+        self.assertIn("function showProfileQR(index)", html)
         self.assertIn('id="tab-configs"', html)
-        self.assertIn('const SUB_PATH = "sub";', html)
-        self.assertIn('const url = "/api/public/sub/"+UUID_KEY', html)
-        self.assertNotIn("This subscription contains", html)
 
     async def test_shared_user_public_data_uses_aggregate_quota_and_all_profiles(self):
         created = await main.create_user(make_request({
@@ -313,6 +314,33 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         public_data = await main.public_sub_data("OMID-LOCAL", request)
         self.assertIn("http://127.0.0.1:8000/sub/OMID-LOCAL", public_data["sub_url"])
+
+    async def test_single_subscription_details_api_returns_all_user_profiles_and_shared_quota(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Single page user",
+            "sub_token": "OMID-ONE",
+            "limit_value": 1,
+            "limit_unit": "GB",
+        }))
+        first_id, second_id = [profile["uuid"] for profile in created["profiles"]]
+        main.LINKS[first_id]["used_bytes"] = 150 * 1024 ** 2
+        main.LINKS[first_id]["up_bytes"] = 50 * 1024 ** 2
+        main.LINKS[first_id]["down_bytes"] = 100 * 1024 ** 2
+        main.LINKS[second_id]["used_bytes"] = 250 * 1024 ** 2
+        main.LINKS[second_id]["up_bytes"] = 75 * 1024 ** 2
+        main.LINKS[second_id]["down_bytes"] = 175 * 1024 ** 2
+
+        data = await main.public_single_data("OMID-ONE", make_request(method="GET"))
+        self.assertTrue(data["shared_user"])
+        self.assertEqual(data["label"], "Single page user")
+        self.assertEqual(data["used_bytes"], 400 * 1024 ** 2)
+        self.assertEqual(data["limit_bytes"], 1024 ** 3)
+        self.assertEqual(data["up_bytes"], 125 * 1024 ** 2)
+        self.assertEqual(data["down_bytes"], 275 * 1024 ** 2)
+        self.assertEqual(len(data["profiles"]), 2)
+        self.assertEqual({profile["uuid"] for profile in data["profiles"]}, {first_id, second_id})
+        self.assertTrue(data["sub_url"].endswith("/sub/OMID-ONE"))
 
     async def test_user_quota_and_ip_limit_are_aggregated_across_profiles(self):
         created = await main.create_user(make_request({
