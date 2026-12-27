@@ -72,6 +72,27 @@ Object.assign(OMID_EN_TO_FA, {
 
 });
 
+Object.assign(OMID_EN_TO_FA,{
+  "Assigned Inbounds":"اینباندهای اختصاص‌یافته",
+  "Select All Inbounds":"انتخاب همه اینباندها",
+  "Select the profiles this User should receive. At least one Inbound must remain assigned.":"اینباندهایی را که این کاربر باید دریافت کند انتخاب کنید. حداقل یک اینباند باید باقی بماند.",
+  "ENABLED":"فعال",
+  "DISABLED":"غیرفعال",
+  "Disable User":"غیرفعال کردن کاربر",
+  "Enable User":"فعال کردن کاربر",
+  "Open subscription page":"باز کردن صفحه اشتراک",
+  "Copy subscription URL":"کپی لینک اشتراک",
+  "Subscription QR":"QR اشتراک",
+  "Reset traffic":"ریست حجم",
+  "User enabled ✓":"کاربر فعال شد ✓",
+  "User disabled ✓":"کاربر غیرفعال شد ✓",
+  "User traffic reset ✓":"حجم کاربر ریست شد ✓",
+  "User and Inbounds updated ✓":"کاربر و اینباندها به‌روزرسانی شدند ✓",
+  "Select at least one Inbound for this User.":"حداقل یک اینباند برای این کاربر انتخاب کنید.",
+  "No built-in Inbounds are available.":"اینباند سیستمی در دسترس نیست.",
+  "Could not add selected Inbounds":"افزودن اینباندهای انتخاب‌شده انجام نشد",
+  "Could not remove an Inbound":"حذف اینباند انجام نشد"
+});
 const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)
   .sort((a,b)=>b[0].length-a[0].length);
 const OMID_TEXT_SOURCE = new WeakMap();
