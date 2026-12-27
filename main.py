@@ -2061,7 +2061,8 @@ async def list_links(request: Request, _=Depends(require_auth)):
             **d,
             "protocol": proto,
             "expired": is_link_expired(d),
-            "vless_link": vless_link_for_link(d, uid, host),
+            "client_link": vless_link_for_link(d, uid, host),
+            "vless_link": vless_link_for_link(d, uid, host),  # backwards-compatible alias
             "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
             "connected_ips": len(unique_ips_for_uuid(uid)),
         })
@@ -2110,6 +2111,10 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
             link["label"] = str(body["label"])[:60]
         if "note" in body:
             link["note"] = str(body["note"])[:200]
+        if "custom_uid" in body:
+            link["custom_uid"] = re.sub(
+                r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")
+            ).strip()[:64]
         if "reset_usage" in body and body["reset_usage"]:
             link["used_bytes"] = 0
             link["up_bytes"] = 0
@@ -2145,7 +2150,7 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
                 raise HTTPException(status_code=400, detail=result)
             link["sub_token"] = result
             log_activity("link", f'Sub Token for config "{link["label"]}" set: {result or "cleared"}', "info")
-        if any(k in body for k in ("protocol", "label", "note", "limit_value", "expires_days", "fingerprint", "alpn", "port", "ip_limit", "speed_limit_value", "sub_token")):
+        if any(k in body for k in ("protocol", "label", "note", "custom_uid", "limit_value", "expires_days", "fingerprint", "alpn", "port", "ip_limit", "speed_limit_value", "sub_token")):
             log_activity("link", f'Config "{link["label"]}" updated', "info")
         new_sub = body.get("sub_id", "UNCHANGED")
         if new_sub != "UNCHANGED":
@@ -2309,7 +2314,8 @@ def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme:
         "expired": is_link_expired(link),
         "allowed": is_link_allowed(link),
         "inbound": dict(inbound) if inbound else None,
-        "vless_link": vless_link_for_link(link, uid, host),
+        "client_link": vless_link_for_link(link, uid, host),
+        "vless_link": vless_link_for_link(link, uid, host),  # backwards-compatible alias
         "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
     }
 
@@ -2785,7 +2791,9 @@ def _serialize_link_for_admin(link: dict, uid: str, host: str) -> dict:
         "limit_bytes": link.get("limit_bytes", 0),
         "limit_fmt": "∞" if link.get("limit_bytes", 0) == 0 else fmt_bytes(link["limit_bytes"]),
         "expires_at": link.get("expires_at"),
-        "vless_link": vless_link_for_link(link, uid, host),
+        "custom_uid": link.get("custom_uid", ""),
+        "client_link": vless_link_for_link(link, uid, host),
+        "vless_link": vless_link_for_link(link, uid, host),  # backwards-compatible alias
         "sub_url": f"https://{host}/sub/{sub_slug}",
         "sub_token": link.get("sub_token", ""),
         "connections": sum(1 for c in connections.values() if c.get("uuid") == uid),
