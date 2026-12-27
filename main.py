@@ -2072,12 +2072,26 @@ async def list_links(request: Request, _=Depends(require_auth)):
 @app.patch("/api/links/{uid}")
 async def update_link(uid: str, request: Request, _=Depends(require_auth)):
     body = await request.json()
+    sync_profile_ids = [uid]
+    old_sub_by_profile: dict[str, str | None] = {}
+    new_sub = "UNCHANGED"
     async with LINKS_LOCK:
         if uid not in LINKS:
             raise HTTPException(status_code=404, detail="link not found")
         link = LINKS[uid]
         old_sub = link.get("sub_id")
         label = link.get("label")
+        group_id = str(link.get("user_group_id") or uid)
+        group_profiles = {
+            profile_id: profile
+            for profile_id, profile in LINKS.items()
+            if str(profile.get("user_group_id") or profile_id) == group_id
+        }
+        old_sub_by_profile = {
+            profile_id: profile.get("sub_id")
+            for profile_id, profile in group_profiles.items()
+        }
+        sync_profile_ids = list(group_profiles) or [uid]
         # Protocol/transport and listener-level TLS options belong to the
         # selected inbound. Users may only change their own quotas and limits.
         if link.get("inbound_id"):
@@ -2144,6 +2158,15 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
             except (TypeError, ValueError):
                 il = 0
             link["ip_limit"] = max(0, il)
+        if "speed_limit_value" in body:
+            try:
+                speed_value = float(body.get("speed_limit_value") or 0)
+                speed_unit = str(body.get("speed_limit_unit") or "MBIT").upper()
+                if speed_value < 0:
+                    raise ValueError("speed cannot be negative")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Speed limit must be a valid non-negative number")
+            link["speed_limit_bytes"] = parse_speed_to_bytes(speed_value, speed_unit) if speed_value > 0 else 0
         if "sub_token" in body:
             ok, result = normalize_sub_token(str(body.get("sub_token") or ""), ignore_uid=uid)
             if not ok:
@@ -2156,19 +2179,39 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         if new_sub != "UNCHANGED":
             link["sub_id"] = new_sub or None
 
+        # Shared identity and policy settings belong to the logical user, so
+        # keep each protocol profile consistent. Activity and traffic counters
+        # remain per-profile.
+        shared_fields = (
+            "label", "note", "custom_uid", "limit_bytes", "expires_at",
+            "ip_limit", "speed_limit_bytes", "sub_id",
+        )
+        shared_updates = {
+            field: link.get(field)
+            for field in shared_fields
+            if field in body or (field == "sub_id" and new_sub != "UNCHANGED")
+        }
+        if shared_updates:
+            for profile_id, profile in group_profiles.items():
+                if profile_id != uid:
+                    profile.update(shared_updates)
+
     if new_sub != "UNCHANGED":
         async with SUBS_LOCK:
-            if old_sub and old_sub in SUBS:
-                ids = SUBS[old_sub].get("link_ids", [])
-                if uid in ids:
-                    ids.remove(uid)
+            for profile_id, previous_sub in old_sub_by_profile.items():
+                if previous_sub and previous_sub in SUBS:
+                    ids = SUBS[previous_sub].get("link_ids", [])
+                    if profile_id in ids:
+                        ids.remove(profile_id)
             if new_sub and new_sub in SUBS:
                 ids = SUBS[new_sub].setdefault("link_ids", [])
-                if uid not in ids:
-                    ids.append(uid)
+                for profile_id in old_sub_by_profile:
+                    if profile_id not in ids:
+                        ids.append(profile_id)
 
     await save_state()
-    await _sync_xray_link(uid)
+    for profile_id in sync_profile_ids:
+        await _sync_xray_link(profile_id)
     return {"ok": True}
 
 @app.delete("/api/links/{uid}")
