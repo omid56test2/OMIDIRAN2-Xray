@@ -2768,13 +2768,20 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
         raise HTTPException(status_code=409, detail="This user already has one or more selected Inbounds.")
 
     base_uid, base = next(iter(existing.items()))
-    client_uuid = normalize_client_uuid(base.get("client_uuid") or base_uid)
-    async with LINKS_LOCK:
-        if _client_uuid_conflicts(client_uuid, set(inbound_ids), ignore_user_group=user_id):
-            raise HTTPException(
-                status_code=409,
-                detail="This Client UUID is already used by another User in one of the selected Inbounds.",
-            )
+    raw_client_uuid = str(base.get("client_uuid") or "").strip()
+    try:
+        # Legacy Users created before Client UUID support keep their existing
+        # credentials. A newly added legacy profile gets its own generated UUID.
+        client_uuid = normalize_client_uuid(raw_client_uuid) if raw_client_uuid else None
+    except ValueError:
+        client_uuid = None
+    if client_uuid:
+        async with LINKS_LOCK:
+            if _client_uuid_conflicts(client_uuid, set(inbound_ids), ignore_user_group=user_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="This Client UUID is already used by another User in one of the selected Inbounds.",
+                )
     host = get_host(request)
     scheme = get_scheme(request)
     created_ids = []
