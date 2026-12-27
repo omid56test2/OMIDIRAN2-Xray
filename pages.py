@@ -1909,8 +1909,8 @@ async function loadLinks(){
   const lim=l.limit_bytes===0?'∞':fmtB(l.limit_bytes);
   const pct=l.limit_bytes===0?0:Math.min(100,l.used_bytes/l.limit_bytes*100);
   const bc=pct>90?'var(--red)':pct>70?'var(--amber)':'var(--accent)';
-  const allowed=l.active&&!l.expired;
-  const cardCls=!l.active?'is-off':(l.expired?'is-exp':'');
+  const allowed=(l.allowed!==undefined)?!!l.allowed:(l.active&&!l.expired&&(!l.inbound||l.inbound.enabled!==false));
+  const cardCls=!allowed?'is-off':(l.expired?'is-exp':'');
   return `<div class="cfg-card ${cardCls}">
     <div class="cfg-row">
       <span class="cfg-status-dot ${allowed?'pulse':''}"></span>
