@@ -73,6 +73,9 @@ case "$CARRIER_MODE" in
   https|https-lanes|websocket|websocket-lanes) ;;
   *) fail "WEBPROXY_CARRIER_MODE must be https, https-lanes, websocket, or websocket-lanes." ;;
 esac
+if truthy "$WEBPROXY_NATIVE_RELAY" && [[ "$CARRIER_MODE" != "websocket" ]]; then
+  fail "WEBPROXY_NATIVE_RELAY=1 currently supports WEBPROXY_CARRIER_MODE=websocket only."
+fi
 
 umask 077
 mkdir -p "$WEBPROXY_DIR" /run/nginx
@@ -403,6 +406,10 @@ publish_reload_status() {
 
 reload_webproxy_services() {
   local request_id="$1"
+  if truthy "$WEBPROXY_NATIVE_RELAY"; then
+    publish_reload_status "$request_id" "ok"
+    return 0
+  fi
   stop_child "$RELAY_PID"
   stop_child "$MTPROXY_PID"
   RELAY_PID=""
@@ -497,7 +504,7 @@ server {
 }
 EOF
 nginx -t
-printf 'Telegram WEB relay is ready on the private relay listener; public gateway port=%s.\n' "$PUBLIC_PORT"
+printf 'Telegram WEB Proxy gateway is ready (native=%s); public port=%s.\n' "$WEBPROXY_NATIVE_RELAY" "$PUBLIC_PORT"
 
 nginx -g 'daemon off;' &
 NGINX_PID=$!
