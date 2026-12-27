@@ -12,6 +12,22 @@ from pages import DASHBOARD_HTML
 
 
 class DashboardJavaScriptTests(unittest.TestCase):
+    def test_inbounds_are_fixed_and_user_form_supports_multiple_protocol_profiles(self):
+        self.assertIn('id="inbounds-grid"', DASHBOARD_HTML)
+        self.assertIn("Protected Inbound Profiles", DASHBOARD_HTML)
+        self.assertIn("Four fixed WebSocket profiles", DASHBOARD_HTML)
+        self.assertIn('id="nl-inbounds-list"', DASHBOARD_HTML)
+        self.assertIn('id="nl-custom-uid"', DASHBOARD_HTML)
+        self.assertIn("async function addInboundToUser", DASHBOARD_HTML)
+        self.assertIn("user-group-profiles", DASHBOARD_HTML)
+        self.assertIn("'shadowsocks-ws':['Shadowsocks · WS'", DASHBOARD_HTML)
+        self.assertNotIn('id="nl-inbound"', DASHBOARD_HTML)
+        self.assertNotIn('onclick="createInbound()"', DASHBOARD_HTML)
+        self.assertNotIn('onclick="editInbound(', DASHBOARD_HTML)
+        self.assertNotIn('onclick="deleteInbound(', DASHBOARD_HTML)
+        self.assertNotIn("async function createInbound()", DASHBOARD_HTML)
+        self.assertNotIn("async function toggleInbound(", DASHBOARD_HTML)
+
     def test_inline_scripts_parse_with_node(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required for dashboard JavaScript checks.")
