@@ -86,7 +86,6 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         created = await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
             "email": "Omid Multi",
-            "custom_uid": "telegram-12345-iran5090",
             "limit_value": 5,
             "limit_unit": "GB",
             "expires_days": 30,
@@ -97,7 +96,6 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         user_id = created["user_id"]
         self.assertEqual(created["profile_count"], 2)
-        self.assertEqual(created["custom_uid"], "telegram-12345-iran5090")
         self.assertEqual(len(created["profiles"]), 2)
 
         initial_schemes = {
@@ -120,7 +118,6 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         grouped = users["users"]
         self.assertEqual({profile["user_id"] for profile in grouped}, {user_id})
-        self.assertEqual({profile["custom_uid"] for profile in grouped}, {"telegram-12345-iran5090"})
         self.assertEqual(
             {profile["protocol"] for profile in grouped},
             {"vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws"},
@@ -207,9 +204,70 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             await main.create_user(make_request({
                 "inbound_ids": ["builtin-vless-ws"],
                 "email": "Invalid UUID user",
-                "client_uuid": "not-a-uuid",
+                "client_uuid": "ThisCustomIdIsLongerThanThirtyBytes",
             }))
         self.assertEqual(invalid.exception.status_code, 400)
+
+    async def test_xray_custom_text_id_is_preserved_and_can_be_changed_in_edit_user(self):
+        custom_id = "Telegram-ID-IRAN5090"
+        created = await main.create_user(make_request({
+            "inbound_ids": list(BUILTIN_INBOUND_IDS),
+            "email": "Custom text ID",
+            "client_uuid": custom_id,
+        }))
+        user_id = created["user_id"]
+        self.assertEqual(created["client_uuid"], custom_id)
+        self.assertEqual({p["client_uuid"] for p in created["profiles"]}, {custom_id})
+
+        by_protocol = {p["protocol"]: p for p in created["profiles"]}
+        vless_profile = by_protocol["vless-ws"]
+        self.assertEqual(urlsplit(vless_profile["client_link"]).username, custom_id)
+        vmess_payload = by_protocol["vmess-ws"]["client_link"].split("://", 1)[1]
+        vmess_data = json.loads(base64.b64decode(vmess_payload).decode("utf-8"))
+        self.assertEqual(vmess_data["id"], custom_id)
+        self.assertEqual(main.XRAY_MANAGER, None)
+
+        changed_id = "OMID-EDIT-5090"
+        await main.update_user(user_id, make_request({"client_uuid": changed_id}, method="PATCH"), None)
+        updated_profiles = [
+            p for p in main.LINKS.values()
+            if str(p.get("user_group_id") or "") == user_id
+        ]
+        self.assertEqual({p["client_uuid"] for p in updated_profiles}, {changed_id})
+        self.assertEqual(main.LINKS[by_protocol["trojan-ws"]["uuid"]]["password"], changed_id)
+        self.assertEqual(main.LINKS[by_protocol["shadowsocks-ws"]["uuid"]]["ss_password"], changed_id)
+        self.assertEqual(urlsplit(main._profile_view(
+            by_protocol["vless-ws"]["uuid"],
+            main.LINKS[by_protocol["vless-ws"]["uuid"]],
+            main.INBOUNDS["builtin-vless-ws"],
+            "staging.example.test",
+            "https",
+        )["client_link"]).username, changed_id)
+
+    async def test_client_id_edit_rejects_duplicate_and_blank_generates_new_id(self):
+        first = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "First custom ID",
+            "client_uuid": "First-ID-5090",
+        }))
+        second = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "Second custom ID",
+            "client_uuid": "Second-ID-5090",
+        }))
+        with self.assertRaises(HTTPException) as duplicate:
+            await main.update_user(
+                second["user_id"],
+                make_request({"client_uuid": "First-ID-5090"}, method="PATCH"),
+                None,
+            )
+        self.assertEqual(duplicate.exception.status_code, 409)
+        await main.update_user(second["user_id"], make_request({"client_uuid": ""}, method="PATCH"), None)
+        new_id = next(
+            p["client_uuid"] for p in main.LINKS.values()
+            if str(p.get("user_group_id") or "") == second["user_id"]
+        )
+        self.assertRegex(new_id, r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
     async def test_client_uuid_must_be_unique_within_each_inbound(self):
         shared_uuid = "123456781234123412341234567890ab"
