@@ -5,7 +5,9 @@ import hashlib
 import os
 import struct
 import unittest
+from unittest.mock import AsyncMock, patch
 
+import main
 from webproxy import native_relay as relay
 
 
@@ -209,6 +211,87 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
         allowed["value"] = False
         await session.on_ws_message(relay.encode_frame(relay.FRAME_OPEN, 4))
         self.assertTrue(session.closed)
+
+
+class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.original_links = dict(main.LINKS)
+        self.original_inbounds = dict(main.INBOUNDS)
+        self.original_assignments = dict(main.WEBPROXY_ASSIGNMENTS)
+        self.original_dirty = main.WEBPROXY_RUNTIME_DIRTY
+        main.LINKS.clear()
+        main.INBOUNDS.clear()
+        main.WEBPROXY_ASSIGNMENTS.clear()
+        main.WEBPROXY_RUNTIME_DIRTY = False
+        self.user_id = "native-user-1234567890123456"
+        main.LINKS["native-profile-1"] = {
+            "user_group_id": self.user_id,
+            "label": "Native User",
+            "active": True,
+            "limit_bytes": 0,
+            "used_bytes": 0,
+        }
+        main.INBOUNDS[main.WEBPROXY_INBOUND_ID] = {"enabled": True}
+
+    def tearDown(self):
+        main.LINKS.clear()
+        main.LINKS.update(self.original_links)
+        main.INBOUNDS.clear()
+        main.INBOUNDS.update(self.original_inbounds)
+        main.WEBPROXY_ASSIGNMENTS.clear()
+        main.WEBPROXY_ASSIGNMENTS.update(self.original_assignments)
+        main.WEBPROXY_RUNTIME_DIRTY = self.original_dirty
+
+    async def test_native_user_assignment_never_requests_supervisor_reload(self):
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+        }, clear=False), patch.object(
+            main, "webproxy_runtime_ready", new=AsyncMock(return_value=True)
+        ), patch.object(
+            main, "save_state", new=AsyncMock()
+        ), patch.object(
+            main, "_request_webproxy_supervisor_reload_sync",
+            side_effect=AssertionError("native assignment must not reload child processes"),
+        ), patch.object(
+            main, "_drop_native_webproxy_user", new=AsyncMock()
+        ) as drop_user:
+            await main._set_user_webproxy_assignment(self.user_id, True)
+            assignment = main.WEBPROXY_ASSIGNMENTS[self.user_id]
+            self.assertRegex(assignment["secret"], r"^[0-9a-f]{32}$")
+            self.assertEqual(assignment["label"], "Native User")
+
+            await main._set_user_webproxy_assignment(self.user_id, False)
+            self.assertNotIn(self.user_id, main.WEBPROXY_ASSIGNMENTS)
+            drop_user.assert_awaited_once_with(self.user_id, "webproxy_unassigned")
+
+    async def test_native_usage_is_attributed_once_to_the_logical_account(self):
+        profile_a = main.LINKS["native-profile-1"]
+        main.LINKS["native-profile-2"] = {
+            **profile_a,
+            "inbound_id": "another-inbound",
+            "used_bytes": 0,
+        }
+        main.NATIVE_TWP_CONNECTIONS["native-session-token"] = "native-connection"
+        main.connections["native-connection"] = {"bytes": 0}
+        main.stats["total_bytes"] = 0
+
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+        }, clear=False), patch.object(main, "request_save") as request_save:
+            main.WEBPROXY_ASSIGNMENTS[self.user_id] = {"secret": "a" * 32}
+            main._native_twp_account(self.user_id, 120, 80, "native-session-token")
+
+        self.assertEqual(profile_a["used_bytes"], 200)
+        self.assertEqual(main.LINKS["native-profile-2"]["used_bytes"], 0)
+        self.assertEqual(main.connections["native-connection"]["bytes"], 200)
+        self.assertEqual(main.stats["total_bytes"], 200)
+        request_save.assert_called_once()
+        main.NATIVE_TWP_CONNECTIONS.pop("native-session-token", None)
+        main.connections.pop("native-connection", None)
 
 
 if __name__ == "__main__":
