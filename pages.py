@@ -946,6 +946,28 @@ __DASHBOARD_CSS__
 .user-webproxy-chip{color:#229ED9!important;border-color:rgba(34,158,217,.35)!important}
 .user-webproxy-action{color:#229ED9!important}
 .user-inbound-choice-webproxy{border-color:rgba(34,158,217,.35)}
+.conn-ip-group{background:var(--surface);border:1px solid var(--card-b);border-radius:16px;overflow:hidden;min-width:0}
+.conn-ip-group-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px}
+.conn-ip-group-main{flex:1 1 190px;min-width:0}
+.conn-ip-group-users{font-size:10px;color:var(--t3);margin-top:5px;overflow-wrap:anywhere}
+.conn-ip-group-counts{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--t3);font-size:10px}
+.conn-ip-group-counts span{white-space:nowrap}
+.conn-ip-group-counts strong{color:var(--t1);font-size:12px;font-weight:800}
+.conn-ip-group-toggle{display:inline-flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--card-b);border-radius:10px;background:var(--surface-2);color:var(--accent);font-size:10px;font-weight:800;white-space:nowrap}
+.conn-ip-group-toggle:hover{background:var(--accent-soft)}
+.conn-ip-group-toggle i{font-size:14px}
+.conn-ip-group-sessions{display:grid;gap:9px;padding:0 12px 12px}
+.conn-session-card{padding:13px;border:1px solid var(--card-b);border-radius:12px;background:var(--surface-2);min-width:0}
+.conn-session-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.conn-session-card-user{display:flex;flex-direction:column;gap:3px;min-width:0}
+.conn-session-card-user strong{font-size:11.5px;color:var(--t1);overflow-wrap:anywhere}
+.conn-session-card-user span{font-size:9.5px;color:var(--t3);overflow-wrap:anywhere}
+.conn-session-card-proto{display:flex;flex-wrap:wrap;gap:5px}
+.conn-session-detail-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px;color:var(--t2);font-size:9.5px}
+.conn-session-detail-row span{display:inline-flex;align-items:center;gap:5px}
+.conn-session-detail-row i{color:var(--accent);font-size:12px}
+.conn-session-detail-row small{color:var(--t3);font-size:9px}
+@media(max-width:620px){.conn-ip-group-head{align-items:flex-start;padding:13px}.conn-ip-group-counts{width:100%;gap:9px}.conn-ip-group-toggle{margin-inline-start:auto}.conn-session-detail-row{gap:8px}}
 </style>
 <section class="pg" id="pg-inbounds">
   <div class="topbar">
@@ -2527,6 +2549,7 @@ function connectionProtocolFamily(value){
   if(p.includes('vless'))return 'vless';
   return 'unknown';
 }
+let expandedConnectionIps=new Set();
 function renderConns(){
   const grid=document.getElementById('conns-grid');
   const empty=document.getElementById('conns-empty');
@@ -2534,22 +2557,45 @@ function renderConns(){
   const query=(document.getElementById('conns-search')?.value||'').trim().toLowerCase();
   const protocol=document.getElementById('conns-protocol-filter')?.value||'all';
   const sort=document.getElementById('conns-sort')?.value||'recent';
-  let rows=connectionSessions.filter(c=>{
+  const sessionSort=(a,b)=>{
+    if(sort==='longest')return connectionDurationSeconds(b.connected_at)-connectionDurationSeconds(a.connected_at);
+    if(sort==='account-usage')return (Number(b.user_usage_percent)||0)-(Number(a.user_usage_percent)||0);
+    if(sort==='session-traffic')return (Number(b.bytes)||0)-(Number(a.bytes)||0);
+    return (Date.parse(b.connected_at||'')||0)-(Date.parse(a.connected_at||'')||0);
+  };
+  const rows=connectionSessions.filter(c=>{
     const family=connectionProtocolFamily(c.protocol||c.transport);
     if(protocol!=='all'&&family!==protocol)return false;
     if(!query)return true;
     const haystack=[c.label,c.profile_label,c.ip,c.protocol,c.transport,c.inbound_id].join(' ').toLowerCase();
     return haystack.includes(query);
   });
-  rows.sort((a,b)=>{
-    if(sort==='longest')return connectionDurationSeconds(b.connected_at)-connectionDurationSeconds(a.connected_at);
-    if(sort==='account-usage')return (Number(b.user_usage_percent)||0)-(Number(a.user_usage_percent)||0);
-    if(sort==='session-traffic')return (Number(b.bytes)||0)-(Number(a.bytes)||0);
-    return (Date.parse(b.connected_at||'')||0)-(Date.parse(a.connected_at||'')||0);
+  const grouped=new Map();
+  rows.forEach(session=>{
+    const ip=String(session.ip||'Unknown');
+    if(!grouped.has(ip))grouped.set(ip,{ip,sessions:[]});
+    grouped.get(ip).sessions.push(session);
+  });
+  const groups=Array.from(grouped.values());
+  groups.forEach(group=>{
+    group.sessions.sort(sessionSort);
+    group.bytes=group.sessions.reduce((sum,c)=>sum+Math.max(0,Number(c.bytes)||0),0);
+    group.lastConnectedAt=Math.max(0,...group.sessions.map(c=>Date.parse(c.connected_at||'')||0));
+    group.longestSession=Math.max(0,...group.sessions.map(c=>connectionDurationSeconds(c.connected_at)));
+    group.maxUsage=Math.max(0,...group.sessions.map(c=>Number(c.user_usage_percent)||0));
+    group.users=Array.from(new Set(group.sessions.map(c=>String(c.label||'Unknown user'))));
+    group.protocols=Array.from(new Set(group.sessions.map(c=>String(c.protocol||c.transport||'unknown'))));
+  });
+  groups.sort((a,b)=>{
+    if(sort==='longest')return b.longestSession-a.longestSession;
+    if(sort==='account-usage')return b.maxUsage-a.maxUsage;
+    if(sort==='session-traffic')return b.bytes-a.bytes;
+    return b.lastConnectedAt-a.lastConnectedAt;
   });
 
   const count=document.getElementById('conns-visible-count');
-  if(count)count.textContent=rows.length+' / '+connectionSessions.length+' sessions';
+  const allUniqueIps=new Set(connectionSessions.map(c=>String(c.ip||'Unknown'))).size;
+  if(count)count.textContent=groups.length+' / '+allUniqueIps+' IPs · '+rows.length+' / '+connectionSessions.length+' sessions';
   if(!connectionSessions.length){
     grid.innerHTML='';
     empty.style.display='block';
@@ -2560,63 +2606,83 @@ function renderConns(){
   if(!rows.length){
     grid.innerHTML='';
     empty.style.display='block';
-    document.getElementById('conns-empty-title').textContent='No matching sessions';
+    document.getElementById('conns-empty-title').textContent='No matching connections';
     document.getElementById('conns-empty-sub').textContent='Try a different search term or protocol filter.';
     return;
   }
   empty.style.display='none';
-  grid.innerHTML=rows.map(c=>{
-    const ip=String(c.ip||'Unknown');
-    const label=String(c.label||'Unknown user');
-    const profileLabel=String(c.profile_label||c.inbound_id||'Profile');
-    const proto=String(c.protocol||c.transport||'unknown');
-    const sessionBytes=Math.max(0,Number(c.bytes)||0);
-    const sessionBytesLabel=fmtB(sessionBytes);
-    const used=Math.max(0,Number(c.user_used_bytes)||0);
-    const limit=Math.max(0,Number(c.user_limit_bytes)||0);
-    const usedLabel=c.user_used_fmt||fmtB(used);
-    const limitLabel=limit>0?(c.user_limit_fmt||fmtB(limit)):'Unlimited';
-    const remaining=Math.max(0,Number(c.user_remaining_bytes)||0);
-    const percent=limit>0?Math.min(100,Math.max(0,Number(c.user_usage_percent??(used/limit*100))||0)):0;
-    const percentLabel=Math.round(percent);
-    const usageTone=percent>=90?'critical':'';
-    const usageText=limit>0?usedLabel+' of '+limitLabel+' · '+percentLabel+'% used':usedLabel+' used · unlimited quota';
-    const remainingText=limit>0?fmtB(remaining)+' remaining':'Unlimited';
-    const dur=connectionDurationLabel(connectionDurationSeconds(c.connected_at));
-    const connectedAt=Date.parse(c.connected_at||'');
-    const connectedText=Number.isFinite(connectedAt)?new Date(connectedAt).toLocaleString():'—';
-    const sessionsForUser=Math.max(1,Number(c.user_connection_count)||1);
-    const userIps=Math.max(1,Number(c.user_connected_ips)||1);
-    const ipLimit=Math.max(0,Number(c.user_ip_limit)||0);
-    return '<article class="conn-card-v2">' +
-      '<div class="conn-card-v2-top">' +
-        '<div class="conn-avatar"><i class="ti ti-device-desktop"></i></div>' +
-        '<div class="conn-card-v2-id">' +
-          '<div class="conn-ip-v2">'+esc(ip)+' <button class="conn-ip-copy" type="button" data-copy-conn-ip="'+esc(ip)+'" title="Copy IP" aria-label="Copy IP"><i class="ti ti-copy"></i></button></div>' +
-          '<div class="conn-label-v2">'+esc(label)+' · '+esc(profileLabel)+'</div>' +
-        '</div>' +
-        '<span class="conn-status-pill"><span class="dot dg pulse"></span> LIVE</span>' +
-      '</div>' +
-      '<div class="conn-card-v2-divider"></div>' +
-      '<div class="conn-card-v2-body">' +
-        '<div class="conn-session-meta">'+protoBadge(proto)+'<span>'+sessionsForUser+' user session(s)</span><span>'+userIps+'/'+(ipLimit||'∞')+' IPs</span></div>' +
-        '<section class="conn-account-usage">' +
-          '<div class="conn-account-head"><span><i class="ti ti-database"></i> Account traffic used</span><strong>'+esc(usedLabel)+' <small>/ '+esc(limitLabel)+'</small></strong></div>' +
-          '<div class="conn-account-track '+(limit>0?'':'unlimited')+'" role="progressbar" aria-label="Account quota usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+(limit>0?percentLabel:0)+'" aria-valuetext="'+esc(usageText)+'"><span class="conn-account-fill '+usageTone+'" style="width:'+percent+'%"></span></div>' +
-          '<div class="conn-account-foot"><span>'+(limit>0?'Quota usage':'Unlimited quota')+'</span><strong>'+(limit>0?percentLabel+'%':'∞')+'</strong><span>'+esc(remainingText)+'</span></div>' +
-        '</section>' +
-        '<div class="conn-stat-row">' +
-          '<div class="conn-stat-box"><div class="conn-stat-icon"><i class="ti ti-transfer"></i></div><div><div class="conn-stat-text-label">This session</div><div class="conn-stat-text-val">'+esc(sessionBytesLabel)+'</div></div></div>' +
-          '<div class="conn-stat-box"><div class="conn-stat-icon time"><i class="ti ti-clock"></i></div><div><div class="conn-stat-text-label">Connected for</div><div class="conn-stat-text-val">'+esc(dur)+'</div></div></div>' +
-        '</div>' +
-        '<div class="conn-session-footer"><span><i class="ti ti-calendar-time"></i> '+esc(connectedText)+'</span><span>Session traffic may reset on reconnect</span></div>' +
-      '</div>' +
+  grid.innerHTML=groups.map((group,index)=>{
+    const ip=group.ip;
+    const expanded=expandedConnectionIps.has(ip);
+    const groupId='conn-ip-sessions-'+index;
+    const protocolMarkup=group.protocols.map(p=>protoBadge(p)).join('');
+    const userSummary=group.users.slice(0,3).map(esc).join(' · ')+(group.users.length>3?' +'+(group.users.length-3):'');
+    const sessionsMarkup=group.sessions.map(c=>{
+      const label=String(c.label||'Unknown user');
+      const profileLabel=String(c.profile_label||c.inbound_id||'Profile');
+      const proto=String(c.protocol||c.transport||'unknown');
+      const sessionBytes=Math.max(0,Number(c.bytes)||0);
+      const used=Math.max(0,Number(c.user_used_bytes)||0);
+      const limit=Math.max(0,Number(c.user_limit_bytes)||0);
+      const usedLabel=c.user_used_fmt||fmtB(used);
+      const limitLabel=limit>0?(c.user_limit_fmt||fmtB(limit)):'Unlimited';
+      const remaining=Math.max(0,Number(c.user_remaining_bytes)||0);
+      const percent=limit>0?Math.min(100,Math.max(0,Number(c.user_usage_percent??(used/limit*100))||0)):0;
+      const percentLabel=Math.round(percent);
+      const usageTone=percent>=90?'critical':'';
+      const usageText=limit>0?usedLabel+' of '+limitLabel+' · '+percentLabel+'% used':usedLabel+' used · unlimited quota';
+      const remainingText=limit>0?fmtB(remaining)+' remaining':'Unlimited';
+      const dur=connectionDurationLabel(connectionDurationSeconds(c.connected_at));
+      const connectedAt=Date.parse(c.connected_at||'');
+      const connectedText=Number.isFinite(connectedAt)?new Date(connectedAt).toLocaleString():'—';
+      return '<article class="conn-session-card">'+
+        '<div class="conn-session-card-head">'+
+          '<div class="conn-session-card-user"><strong>'+esc(label)+'</strong><span>'+esc(profileLabel)+'</span></div>'+
+          '<div class="conn-session-card-proto">'+protoBadge(proto)+'</div>'+
+        '</div>'+
+        '<section class="conn-account-usage">'+
+          '<div class="conn-account-head"><span><i class="ti ti-database"></i> Account traffic used</span><strong>'+esc(usedLabel)+' <small>/ '+esc(limitLabel)+'</small></strong></div>'+
+          '<div class="conn-account-track '+(limit>0?'':'unlimited')+'" role="progressbar" aria-label="Account quota usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+(limit>0?percentLabel:0)+'" aria-valuetext="'+esc(usageText)+'"><span class="conn-account-fill '+usageTone+'" style="width:'+percent+'%"></span></div>'+
+          '<div class="conn-account-foot"><span>'+(limit>0?'Quota usage':'Unlimited quota')+'</span><strong>'+(limit>0?percentLabel+'%':'∞')+'</strong><span>'+esc(remainingText)+'</span></div>'+
+        '</section>'+
+        '<div class="conn-session-detail-row">'+
+          '<span><i class="ti ti-transfer"></i> '+esc(fmtB(sessionBytes))+' <small>session traffic</small></span>'+
+          '<span><i class="ti ti-clock"></i> '+esc(dur)+'</span>'+
+          '<span><i class="ti ti-calendar-time"></i> '+esc(connectedText)+'</span>'+
+        '</div>'+
+      '</article>';
+    }).join('');
+    return '<article class="conn-ip-group">'+
+      '<div class="conn-ip-group-head">'+
+        '<div class="conn-ip-group-main">'+
+          '<div class="conn-ip-v2">'+esc(ip)+' <button class="conn-ip-copy" type="button" data-copy-conn-ip="'+esc(ip)+'" title="Copy IP" aria-label="Copy IP"><i class="ti ti-copy"></i></button></div>'+
+          '<div class="conn-ip-group-users">'+userSummary+'</div>'+
+        '</div>'+
+        '<div class="conn-ip-group-counts">'+
+          '<span><strong>'+group.sessions.length+'</strong> sessions</span>'+
+          '<span><strong>'+group.users.length+'</strong> users</span>'+
+          '<span><strong>'+esc(fmtB(group.bytes))+'</strong> traffic</span>'+
+        '</div>'+
+        '<button class="conn-ip-group-toggle" type="button" data-expand-conn-ip="'+esc(ip)+'" aria-expanded="'+(expanded?'true':'false')+'" aria-controls="'+groupId+'" aria-label="'+(expanded?'Hide':'Show')+' sessions for '+esc(ip)+'">'+
+          '<span>'+(expanded?'Hide':'View')+' sessions</span><i class="ti '+(expanded?'ti-chevron-up':'ti-chevron-down')+'"></i>'+
+        '</button>'+
+      '</div>'+
+      (expanded?'<div class="conn-ip-group-sessions" id="'+groupId+'">'+sessionsMarkup+'</div>':'')+
     '</article>';
   }).join('');
+
   grid.querySelectorAll('[data-copy-conn-ip]').forEach(button=>{
     button.addEventListener('click',()=>{
       const value=button.getAttribute('data-copy-conn-ip')||'';
       navigator.clipboard.writeText(value).then(()=>toast('IP copied','ok')).catch(()=>toast('Could not copy IP','err'));
+    });
+  });
+  grid.querySelectorAll('[data-expand-conn-ip]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const ip=button.getAttribute('data-expand-conn-ip')||'';
+      if(expandedConnectionIps.has(ip))expandedConnectionIps.delete(ip);
+      else expandedConnectionIps.add(ip);
+      renderConns();
     });
   });
 }
