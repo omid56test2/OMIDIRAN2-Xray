@@ -190,7 +190,7 @@ class XrayManager:
             return {"id": client_uuid, "email": email, "level": 0}
         if family == "shadowsocks":
             return {
-                "password": str(link.get("ss_password") or client_uuid if link.get("client_uuid") else link.get("ss_password") or ""),
+                "password": str(link.get("ss_password") or (client_uuid if link.get("client_uuid") else "")),
                 "method": str(link.get("ss_method") or "aes-256-gcm"),
                 "email": email,
                 "level": 0,
