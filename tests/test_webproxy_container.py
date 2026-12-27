@@ -50,6 +50,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('if ! truthy "$WEBPROXY_ENABLED"; then', self.script)
         self.assertIn("exec python main.py", self.script)
         self.assertIn("python3 /app/scripts/detect-public-host.py", self.script)
+        self.assertIn('export PUBLIC_HOSTNAME="$PUBLIC_HOST"', self.script)
 
     def test_public_hostname_is_detected_from_altare_and_railway_metadata(self):
         env = {"PATH": os.environ.get("PATH", "")}
@@ -264,11 +265,14 @@ class WebProxyContainerTests(unittest.TestCase):
             ip_command = bin_dir / "ip"
             curl_command = bin_dir / "curl"
             ip_command.write_text(
-                '#!/bin/sh\\nprintf "149.154.175.50 via 172.18.0.1 dev eth0 src %s uid 0\\n" "$MOCK_LOCAL_IP"\\n',
+                "#!/bin/sh\\n"
+                'printf "149.154.175.50 via 172.18.0.1 dev eth0 src %s uid 0\\n" "$MOCK_LOCAL_IP"\\n',
                 encoding="utf-8",
             )
             curl_command.write_text(
-                '#!/bin/sh\\nif [ -n "${MOCK_PUBLIC_IP:-}" ]; then printf "%s\\n" "$MOCK_PUBLIC_IP"; exit 0; fi\\nexit 22\\n',
+                "#!/bin/sh\\n"
+                'if [ -n "${MOCK_PUBLIC_IP:-}" ]; then printf "%s\\n" "$MOCK_PUBLIC_IP"; exit 0; fi\\n'
+                "exit 22\\n",
                 encoding="utf-8",
             )
             ip_command.chmod(0o755)
