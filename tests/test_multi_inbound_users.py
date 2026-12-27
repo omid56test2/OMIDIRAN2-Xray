@@ -6,7 +6,7 @@ import json
 import re
 import unittest
 from unittest.mock import AsyncMock, patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -158,20 +158,34 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({profile["client_uuid"] for profile in profiles}, {expected_uuid})
 
         by_protocol = {profile["protocol"]: profile for profile in profiles}
-        self.assertEqual(urlsplit(by_protocol["vless-ws"]["client_link"]).username, expected_uuid)
+        vless_profile = by_protocol["vless-ws"]
+        vless_url = urlsplit(vless_profile["client_link"])
+        self.assertEqual(vless_url.username, expected_uuid)
+        self.assertEqual(
+            parse_qs(vless_url.query)["path"][0],
+            "/ws/" + vless_profile["uuid"],
+        )
 
-        vmess_payload = by_protocol["vmess-ws"]["client_link"].split("://", 1)[1]
+        vmess_profile = by_protocol["vmess-ws"]
+        vmess_payload = vmess_profile["client_link"].split("://", 1)[1]
         vmess_data = json.loads(base64.b64decode(vmess_payload).decode("utf-8"))
         self.assertEqual(vmess_data["id"], expected_uuid)
+        self.assertEqual(vmess_data["path"], "/vmess/" + vmess_profile["uuid"])
 
-        trojan_url = urlsplit(by_protocol["trojan-ws"]["client_link"])
+        trojan_profile = by_protocol["trojan-ws"]
+        trojan_url = urlsplit(trojan_profile["client_link"])
         self.assertEqual(trojan_url.password, expected_uuid)
-        self.assertEqual(main.LINKS[by_protocol["trojan-ws"]["uuid"]]["password"], expected_uuid)
+        self.assertEqual(parse_qs(trojan_url.query)["path"][0], "/trojan/" + trojan_profile["uuid"])
+        self.assertEqual(main.LINKS[trojan_profile["uuid"]]["password"], expected_uuid)
 
-        ss_payload = by_protocol["shadowsocks-ws"]["client_link"].split("://", 1)[1].split("@", 1)[0]
+        ss_profile = by_protocol["shadowsocks-ws"]
+        ss_url = urlsplit(ss_profile["client_link"])
+        ss_payload = ss_url.netloc.split("@", 1)[0]
         ss_payload += "=" * (-len(ss_payload) % 4)
         self.assertEqual(base64.b64decode(ss_payload).decode("utf-8"), "aes-256-gcm:" + expected_uuid)
-        self.assertEqual(main.LINKS[by_protocol["shadowsocks-ws"]["uuid"]]["ss_password"], expected_uuid)
+        ss_plugin = parse_qs(ss_url.query)["plugin"][0]
+        self.assertIn("path=/ws/shadowsocks/" + ss_profile["uuid"], ss_plugin)
+        self.assertEqual(main.LINKS[ss_profile["uuid"]]["ss_password"], expected_uuid)
 
 
     async def test_client_uuid_is_auto_generated_when_empty_and_validated_when_supplied(self):
