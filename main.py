@@ -937,45 +937,35 @@ def generate_vless_link(
     query = "&".join(f"{k}={quote(str(v))}" for k, v in params.items())
     return f"vless://{quote(str(uuid), safe='')}@{host}:{port_val}?{query}#{quote(remark)}"
 
-def build_vless_remark(link: dict) -> str:
-    inbound = "OMID"
-    email = (link.get("label") or "Config").strip()
+def build_vless_remark(
+    link: dict,
+    *,
+    include_usage: bool = True,
+    usage_bytes: int | None = None,
+    limit_bytes: int | None = None,
+    expires_at: str | None = None,
+) -> str:
+    """Build the client-visible name; only one link per logical User carries status."""
+    name = str(link.get("label") or "Config").strip() or "Config"
+    if not include_usage:
+        return name
 
-    used = int(link.get("used_bytes", 0) or 0)
-    total = int(link.get("limit_bytes", 0) or 0)
+    used = max(0, int(link.get("used_bytes", 0) if usage_bytes is None else usage_bytes))
+    total = max(0, int(link.get("limit_bytes", 0) if limit_bytes is None else limit_bytes))
+    traffic_total = fmt_bytes(total) if total > 0 else "UNLIMITED"
 
-    traffic_used = fmt_bytes(used)
-
-    if total > 0:
-        traffic_total = fmt_bytes(total)
-        traffic_left = fmt_bytes(max(0, total - used))
-    else:
-        traffic_total = "UNLIMITED"
-        traffic_left = "UNLIMITED"
-
-    expires_at = link.get("expires_at")
-
-    if expires_at:
+    expiry_value = expires_at if expires_at is not None else link.get("expires_at")
+    if expiry_value:
         try:
-            exp_dt = datetime.fromisoformat(expires_at)
+            exp_dt = datetime.fromisoformat(str(expiry_value))
             remaining_seconds = (exp_dt - datetime.now()).total_seconds()
             days_left = max(0, int((remaining_seconds + 86399) // 86400))
-            expire_date = exp_dt.strftime("%Y-%m-%d")
-        except Exception:
+        except (TypeError, ValueError):
             days_left = "?"
-            expire_date = "N/A"
     else:
         days_left = "∞"
-        expire_date = "UNLIMITED"
 
-    identity = f"{inbound}-{email}"
-    return (
-        f"{identity} | "
-        f"📊{traffic_used}/{traffic_total} | "
-        f"💾{traffic_left} | "
-        f"⏳{days_left}D | "
-        f"📅{expire_date}"
-    )
+    return f"{name} | 📊{fmt_bytes(used)}/{traffic_total} | ⏳{days_left}D"
 
 def generate_trojan_password(length: int = 32) -> str:
     """Generate a URL-safe Trojan password for a newly-created config."""
@@ -1139,11 +1129,26 @@ def generate_vmess_link(
     ).encode("utf-8")
     return f"vmess://{base64.b64encode(json_bytes).decode('utf-8')}"
 
-def vless_link_for_link(link: dict, uid: str, host: str) -> str:
-    """Return the correct share link for all 9 protocol/transport combinations."""
+def vless_link_for_link(
+    link: dict,
+    uid: str,
+    host: str,
+    *,
+    include_usage: bool = True,
+    usage_bytes: int | None = None,
+    limit_bytes: int | None = None,
+    expires_at: str | None = None,
+) -> str:
+    """Return the correct share link for all supported protocols and transports."""
     proto = normalize_protocol(link.get("protocol", DEFAULT_PROTOCOL))
     family, _transport = split_protocol(proto)
-    remark = build_vless_remark(link)
+    remark = build_vless_remark(
+        link,
+        include_usage=include_usage,
+        usage_bytes=usage_bytes,
+        limit_bytes=limit_bytes,
+        expires_at=expires_at,
+    )
     client_uuid = str(link.get("client_uuid") or uid).strip()
 
     if family == "shadowsocks":
@@ -1270,6 +1275,40 @@ def fmt_bytes(b: int) -> str:
     if b < 1024**2: return f"{b/1024:.1f} KB"
     if b < 1024**3: return f"{b/1024**2:.2f} MB"
     return f"{b/1024**3:.2f} GB"
+
+
+def subscription_link_lines(profiles: list[tuple[str, dict]], host: str) -> list[str]:
+    """Build a subscription with one usage/expiry status remark per logical User.
+
+    All usable Inbound profiles remain importable. The first usable profile of
+    each user carries the shared account status; the remaining profiles show
+    only the user-selected name, avoiding repeated quota/expiry decorations.
+    """
+    inbound_order = {inbound_id: index for index, inbound_id in enumerate(BUILTIN_INBOUND_IDS)}
+    ordered = sorted(
+        enumerate(profiles),
+        key=lambda item: (
+            inbound_order.get(str(item[1][1].get("inbound_id") or ""), len(inbound_order)),
+            item[0],
+        ),
+    )
+    status_added: set[str] = set()
+    lines: list[str] = []
+    for _original_index, (profile_id, profile) in ordered:
+        group_id = str(profile.get("user_group_id") or profile_id)
+        include_usage = group_id not in status_added
+        if include_usage:
+            status_added.add(group_id)
+        lines.append(vless_link_for_link(
+            profile,
+            profile_id,
+            host,
+            include_usage=include_usage,
+            usage_bytes=logical_user_used_bytes(profile) if include_usage else None,
+            limit_bytes=int(profile.get("limit_bytes", 0) or 0) if include_usage else None,
+            expires_at=profile.get("expires_at") if include_usage else None,
+        ))
+    return lines
 
 def unique_ips_for_uuid(uuid: str) -> set:
     """Return unique IPs currently connected to a specific UUID."""
@@ -1553,10 +1592,7 @@ async def subscription_single(uuid: str, request: Request):
         raise HTTPException(status_code=404, detail="not found or inactive")
 
     host = get_host(request)
-    lines = [
-        vless_link_for_link(profile, profile_id, host)
-        for profile_id, profile in active_profiles
-    ]
+    lines = subscription_link_lines(active_profiles, host)
     label = str(origin.get("label") or "User")
 
     # Browser → render the original dedicated OMID subscription details page.
@@ -1741,11 +1777,12 @@ async def sub_group_subscription(uuid_key: str, request: Request):
     host = get_host(request)
     link_ids = sub.get("link_ids", [])
     async with LINKS_LOCK:
-        lines = []
-        for lid in link_ids:
-            link = LINKS.get(lid)
-            if link and is_link_allowed(link):
-                lines.append(vless_link_for_link(link, lid, host))
+        subscription_profiles = [
+            (lid, dict(LINKS[lid]))
+            for lid in link_ids
+            if lid in LINKS and is_link_allowed(LINKS[lid])
+        ]
+    lines = subscription_link_lines(subscription_profiles, host)
 
     content = base64.b64encode("\n".join(lines).encode()).decode()
     return Response(
