@@ -95,6 +95,22 @@ class XrayManagerTests(unittest.TestCase):
                 for key, value in expected[family].items():
                     self.assertEqual(xray_user[key], value)
 
+    def test_xray_config_keeps_custom_text_client_ids(self):
+        custom_id = "Telegram-ID-IRAN5090"
+        for family, protocol in {
+            "vless": "vless-ws",
+            "vmess": "vmess-ws",
+        }.items():
+            with self.subTest(family=family):
+                profile = user(
+                    "profile-id",
+                    protocol,
+                    "builtin-" + protocol,
+                    client_uuid=custom_id,
+                )
+                xray_user = self.manager._xray_user("profile-id", profile, family)
+                self.assertEqual(xray_user["id"], custom_id)
+
     def test_xhttp_profiles_remain_on_the_existing_adapter(self):
         for protocol in (
             "vless-xhttp-packet-up", "vless-xhttp-stream-up",
