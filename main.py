@@ -2309,6 +2309,7 @@ async def native_twp_websocket(ws: WebSocket):
         "uuid": profile_id,
         "ip": forwarded_ip or "Unknown",
         "transport": "telegram-webproxy",
+        "protocol": "telegram-webproxy",
         "connected_at": datetime.now().isoformat(),
         "bytes": 0,
     }
@@ -2896,7 +2897,7 @@ async def get_connections(_=Depends(require_auth)):
         session_bytes = safe_nonnegative_int(connection.get("bytes"))
         connected_at = str(connection.get("connected_at") or "")
         transport = str(connection.get("transport") or link.get("protocol") or "unknown")
-        protocol = str(link.get("protocol") or transport)
+        protocol = str(connection.get("protocol") or link.get("protocol") or transport)
         inbound_id = str(link.get("inbound_id") or "")
         inbound = inbound_snapshot.get(inbound_id) or {}
         account_used = safe_nonnegative_int(usage.get("used_bytes"))
