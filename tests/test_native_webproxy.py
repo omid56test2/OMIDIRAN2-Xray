@@ -245,6 +245,20 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NativeRelayRegistryCapacityTests(unittest.IsolatedAsyncioTestCase):
+    def test_global_pending_queue_budget_is_enforced_and_released(self):
+        registry = relay.SessionRegistry(lambda: b"k" * 32)
+        with patch.object(relay, "MAX_PENDING_BYTES_GLOBAL", 10), patch.object(
+            relay, "MAX_PENDING_ITEMS_GLOBAL", 2
+        ):
+            self.assertTrue(registry._reserve_global_pending(8, 1))
+            self.assertFalse(registry._reserve_global_pending(3, 1))
+            registry._release_global_pending(8, 1)
+            self.assertTrue(registry._reserve_global_pending(10, 2))
+            self.assertFalse(registry._reserve_global_pending(0, 1))
+            registry._release_global_pending(10, 2)
+            self.assertEqual(registry._pending_global_bytes, 0)
+            self.assertEqual(registry._pending_global_items, 0)
+
     async def test_global_and_per_user_session_limits_are_enforced(self):
         registry = relay.SessionRegistry(lambda: b"k" * 32)
         with patch.object(relay, "MAX_LIVE_SESSIONS", 2), patch.object(
