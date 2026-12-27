@@ -399,6 +399,19 @@ if ! start_mtproxy; then fail "the official MTProxy backend exited during startu
 if ! start_relay; then fail "the Telegram WEB relay did not become ready."; fi
 
 rm -f /etc/nginx/sites-enabled/default
+cat > /run/nginx/proxy-common.conf <<EOF
+proxy_http_version 1.1;
+proxy_set_header Host $PUBLIC_HOST;
+proxy_set_header X-Forwarded-Host $PUBLIC_HOST;
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header X-Forwarded-For \$webproxy_client_ip;
+proxy_set_header Upgrade \$http_upgrade;
+proxy_set_header Connection \$connection_upgrade;
+proxy_buffering off;
+proxy_request_buffering off;
+proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+EOF
 cat > /etc/nginx/conf.d/default.conf <<EOF
 map \$http_upgrade \$connection_upgrade {
     default upgrade;
@@ -407,8 +420,14 @@ map \$http_upgrade \$connection_upgrade {
 # The hosting ingress must sanitize X-Forwarded-For. Select its left-most
 # client address and pass one IP because the relay rejects proxy chains.
 map \$http_x_forwarded_for \$webproxy_client_ip {
-    ~^\s*([0-9A-Fa-f:.]+)(?:\s*,.*)?\s*$ \$1;
+    ~^\s*([0-9A-Fa-f:.]+)(?:\s*,.*)?\s*\$ \$1;
     default \$remote_addr;
+}
+# Keep the dashboard independent of relay restarts. Only Telegram's bridge
+# bootstrap and authenticated transport API are sent through the relay.
+map \$arg_bridge \$webproxy_root_upstream {
+    default 127.0.0.1:$APP_PORT;
+    ~.+ 127.0.0.1:$RELAY_PORT;
 }
 server {
     listen 0.0.0.0:$PUBLIC_PORT default_server;
@@ -417,19 +436,22 @@ server {
     access_log off;
     client_max_body_size 2m;
 
-    location / {
+    # A Telegram WEB Proxy link is the only root request sent to the relay.
+    location = / {
+        proxy_pass http://\$webproxy_root_upstream;
+        include /run/nginx/proxy-common.conf;
+    }
+
+    # The reference relay owns these same-origin carrier endpoints.
+    location ^~ /api/v1/ {
         proxy_pass http://127.0.0.1:$RELAY_PORT;
-        proxy_http_version 1.1;
-        proxy_set_header Host $PUBLIC_HOST;
-        proxy_set_header X-Forwarded-Host $PUBLIC_HOST;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For \$webproxy_client_ip;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection \$connection_upgrade;
-        proxy_buffering off;
-        proxy_request_buffering off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
+        include /run/nginx/proxy-common.conf;
+    }
+
+    # Dashboard pages and every ordinary panel API request bypass the relay.
+    location / {
+        proxy_pass http://127.0.0.1:$APP_PORT;
+        include /run/nginx/proxy-common.conf;
     }
 }
 EOF
