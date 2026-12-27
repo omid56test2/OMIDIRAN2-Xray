@@ -2014,6 +2014,15 @@ async def create_link(request: Request, _=Depends(require_auth)):
     inbound_id = BUILTIN_INBOUND_BY_PROTOCOL.get(protocol)
     if not inbound_id:
         raise HTTPException(status_code=400, detail="A matching built-in Inbound is unavailable.")
+    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
+    if custom_uid:
+        async with LINKS_LOCK:
+            duplicate = any(
+                str(existing.get("custom_uid") or "").casefold() == custom_uid.casefold()
+                for existing in LINKS.values()
+            )
+        if duplicate:
+            raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
 
     try:
         lv = float(body.get("limit_value") or 0)
@@ -2055,7 +2064,7 @@ async def create_link(request: Request, _=Depends(require_auth)):
             sub_token=sub_token,
             inbound_id=inbound_id,
             user_group_id=generate_uuid(),
-            custom_uid=body.get("custom_uid") or "",
+            custom_uid=custom_uid,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2154,9 +2163,18 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         if "note" in body:
             link["note"] = str(body["note"])[:200]
         if "custom_uid" in body:
-            link["custom_uid"] = re.sub(
+            candidate_uid = re.sub(
                 r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")
             ).strip()[:64]
+            if candidate_uid:
+                duplicate = any(
+                    str(other.get("custom_uid") or "").casefold() == candidate_uid.casefold()
+                    and str(other.get("user_group_id") or other_id) != group_id
+                    for other_id, other in LINKS.items()
+                )
+                if duplicate:
+                    raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
+            link["custom_uid"] = candidate_uid
         if "reset_usage" in body and body["reset_usage"]:
             link["used_bytes"] = 0
             link["up_bytes"] = 0
@@ -2427,6 +2445,14 @@ async def create_user(request: Request, _=Depends(require_auth)):
     if not label:
         label = "user-" + secrets.token_hex(4)
     custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
+    if custom_uid:
+        async with LINKS_LOCK:
+            duplicate = any(
+                str(existing.get("custom_uid") or "").casefold() == custom_uid.casefold()
+                for existing in LINKS.values()
+            )
+        if duplicate:
+            raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
 
     sub_token_raw = str(body.get("sub_token") or "").strip()
     token_ok, token_result = normalize_sub_token(sub_token_raw)
