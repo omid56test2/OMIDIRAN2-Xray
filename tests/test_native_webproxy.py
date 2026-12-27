@@ -123,6 +123,10 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         observed = {"handshake": None, "payload": None}
         received = asyncio.Event()
+        throttled = []
+
+        async def throttle_bytes(user_id, amount):
+            throttled.append((user_id, amount))
 
         async def fake_backend(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
             try:
@@ -170,6 +174,7 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "127.0.0.1",
             backend_port,
             is_authorized=lambda _uid: True,
+            on_throttle=throttle_bytes,
         )
         self.assertTrue(await session.attach(send_to_websocket))
         encrypted_app_payload = client_uplink.update(app_payload)
@@ -192,6 +197,9 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     decoded_downlink.append(client_downlink.update(payload))
         decoded_response = b"".join(decoded_downlink)
         self.assertEqual(decoded_response, telegram_payload)
+        self.assertIn((session.user_id, 64), throttled)
+        self.assertIn((session.user_id, len(app_payload)), throttled)
+        self.assertIn((session.user_id, len(telegram_payload)), throttled)
 
         await session.shutdown("test_complete")
         server.close()
