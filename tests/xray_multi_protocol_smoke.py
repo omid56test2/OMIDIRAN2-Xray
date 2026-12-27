@@ -1,4 +1,4 @@
-"""Exercise real VMess-WS and Trojan-WS traffic through Xray Core.
+"""Exercise real VMess-WS, Trojan-WS and Shadowsocks-WS traffic through Xray Core.
 
 The CI container runs the server Xray instance on loopback. This script starts a
 second local Xray process as a client and verifies a SOCKS TCP stream reaches a
@@ -159,6 +159,19 @@ def main() -> None:
                 "email": "omid-smoke-trojan",
             },
             11081,
+        ),
+        run_protocol(
+            "shadowsocks",
+            10004,
+            "/shadowsocks-smoke",
+            {
+                "address": "127.0.0.1",
+                "port": 10004,
+                "method": "aes-256-gcm",
+                "password": "omid-smoke-shadowsocks-user-secret",
+                "email": "omid-smoke-shadowsocks",
+            },
+            11082,
         )
     finally:
         echo.shutdown()
