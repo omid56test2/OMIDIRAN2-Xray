@@ -12,12 +12,20 @@ import secrets
 from datetime import datetime
 from typing import Any
 
-SUPPORTED_PROTOCOLS = (
-    "vless-ws", "vless-xhttp-packet-up", "vless-xhttp-stream-up",
-    "vmess-ws", "vmess-xhttp-packet-up", "vmess-xhttp-stream-up",
-    "trojan-ws", "trojan-xhttp-packet-up", "trojan-xhttp-stream-up",
+# Four selectable protocols for new profiles. Legacy XHTTP keys remain
+# recognized only so existing saved users can be migrated without changing
+# their protocol or credentials.
+CREATABLE_PROTOCOLS = (
+    "vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws",
 )
+LEGACY_PROTOCOLS = (
+    "vless-xhttp-packet-up", "vless-xhttp-stream-up",
+    "vmess-xhttp-packet-up", "vmess-xhttp-stream-up",
+    "trojan-xhttp-packet-up", "trojan-xhttp-stream-up",
+)
+SUPPORTED_PROTOCOLS = CREATABLE_PROTOCOLS + LEGACY_PROTOCOLS
 DEFAULT_PROTOCOL = "vless-ws"
+DEFAULT_SHADOWSOCKS_METHOD = "aes-256-gcm"
 DEFAULT_PORT = 443
 FINGERPRINTS = (
     "chrome", "firefox", "safari", "ios", "android", "edge",
@@ -44,6 +52,8 @@ def protocol_parts(protocol: Any) -> tuple[str, str, str]:
     family, suffix = value.split("-", 1)
     if suffix == "ws":
         return family, "ws", ""
+    if value == "shadowsocks-ws":
+        return "shadowsocks", "ws", ""
     if suffix.startswith("xhttp-"):
         return family, "xhttp", suffix.removeprefix("xhttp-")
     return "vless", "ws", ""
@@ -157,8 +167,8 @@ def ensure_legacy_inbound(
 def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
     """Build a validated profile for the currently implemented relay families."""
     protocol_raw = str(payload.get("protocol") or "").strip().lower()
-    if protocol_raw not in SUPPORTED_PROTOCOLS:
-        raise ValueError("Unsupported protocol. Choose one of the nine existing protocol/transport combinations.")
+    if protocol_raw not in CREATABLE_PROTOCOLS:
+        raise ValueError("Unsupported protocol. Choose VLESS, VMess, Trojan or Shadowsocks over WebSocket.")
 
     protocol = protocol_raw
     family, transport, mode = protocol_parts(protocol)
@@ -183,7 +193,7 @@ def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Inbound name is required.")
 
     now = datetime.now().astimezone().isoformat()
-    return {
+    record = {
         "id": "in-" + secrets.token_hex(10),
         "remark": remark,
         "protocol": protocol,
@@ -201,16 +211,24 @@ def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
         "created_at": now,
         "updated_at": now,
     }
+    if family == "shadowsocks":
+        record["ss_method"] = DEFAULT_SHADOWSOCKS_METHOD
+        # Xray requires a top-level inbound password even when multi-user
+        # authentication is enabled. Keep it private and stable per inbound.
+        record["ss_master_password"] = secrets.token_urlsafe(32)
+    return record
 
 
 def public_inbound(inbound: dict[str, Any], users: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Return a detached, safe inbound object with summary counters."""
     result = dict(inbound)
+    # Never expose the internal Shadowsocks inbound master credential.
+    result.pop("ss_master_password", None)
     linked_users = users or []
     result["users_count"] = len(linked_users)
     result["active_users"] = sum(1 for user in linked_users if user.get("is_allowed", user.get("active", True)))
     result["runtime_note"] = (
-        "Uses the current shared FastAPI relay. Independent Xray listeners and "
-        "HTTPUpgrade are not enabled in this migration step."
+        "Uses a private Xray Core WebSocket listener behind the shared public ingress. "
+        "HTTPUpgrade and Telegram WEB are separate pending features."
     )
     return result
