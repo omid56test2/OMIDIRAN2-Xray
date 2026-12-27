@@ -359,6 +359,62 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         main.hourly_traffic.clear()
         main.hourly_traffic.update(self.original_hourly_traffic)
 
+    async def test_native_runtime_readiness_requires_stats_and_tcp_listener(self):
+        class FakeWriter:
+            def __init__(self):
+                self.closed = False
+                self.waited = False
+
+            def close(self):
+                self.closed = True
+
+            async def wait_closed(self):
+                self.waited = True
+
+        stats_client = type("StatsClient", (), {})()
+        stats_client.get = AsyncMock(return_value=type("Response", (), {"status_code": 200})())
+        writer = FakeWriter()
+
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+            "WEBPROXY_STATS_PORT": "8888",
+            "WEBPROXY_BACKEND_PORT": "2398",
+        }, clear=False), patch.object(
+            main, "_webproxy_signing_key", return_value=b"k" * 32
+        ), patch.object(
+            main, "_webproxy_backend_secret_bytes", return_value=b"b" * 16
+        ), patch.object(
+            main, "http_client", stats_client
+        ), patch(
+            "main.asyncio.open_connection",
+            new=AsyncMock(side_effect=OSError("backend listener is down")),
+        ):
+            self.assertFalse(await main.webproxy_runtime_ready())
+
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+            "WEBPROXY_STATS_PORT": "8888",
+            "WEBPROXY_BACKEND_PORT": "2398",
+        }, clear=False), patch.object(
+            main, "_webproxy_signing_key", return_value=b"k" * 32
+        ), patch.object(
+            main, "_webproxy_backend_secret_bytes", return_value=b"b" * 16
+        ), patch.object(
+            main, "http_client", stats_client
+        ), patch(
+            "main.asyncio.open_connection",
+            new=AsyncMock(return_value=(object(), writer)),
+        ) as connect:
+            self.assertTrue(await main.webproxy_runtime_ready())
+            connect.assert_awaited_once_with("127.0.0.1", 2398)
+
+        self.assertTrue(writer.closed)
+        self.assertTrue(writer.waited)
+
     async def test_native_user_assignment_never_requests_supervisor_reload(self):
         with patch.dict(os.environ, {
             "WEBPROXY_NATIVE_RELAY": "1",
