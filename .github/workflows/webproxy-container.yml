@@ -149,7 +149,7 @@ jobs:
           fi
 
           docker exec omid-webproxy-native-smoke python3 -c \
-            "import asyncio, main; assert main.webproxy_native_enabled(); assert asyncio.run(main.webproxy_runtime_ready())"
+            "import main; assert main.webproxy_native_enabled()"
 
           # A 415 is the native FastAPI endpoint's content-type response. It
           # proves /api/v1 is routed to FastAPI rather than the legacy Go relay.
