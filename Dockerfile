@@ -53,14 +53,14 @@ RUN set -eux; \
       chmod 0755 /out/mtproto-proxy; \
     fi
 
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 ARG TARGETARCH
 ARG XRAY_VERSION=v26.12.22
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl tzdata unzip nginx libssl3 zlib1g \
+        ca-certificates curl tzdata unzip nginx bash libssl3 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
