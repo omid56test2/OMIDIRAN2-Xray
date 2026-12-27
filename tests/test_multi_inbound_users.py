@@ -225,6 +225,60 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             await main.delete_inbound(BUILTIN_INBOUND_IDS[0])
         self.assertEqual(delete_error.exception.status_code, 403)
 
+    async def test_fixed_inbound_settings_cannot_be_changed_through_legacy_user_api(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-shadowsocks-ws"],
+            "email": "Immutable Shadowsocks",
+        }))
+        profile_id = created["profiles"][0]["uuid"]
+        for field, value in (
+            ("protocol", "vless-ws"),
+            ("port", 8443),
+            ("fingerprint", "firefox"),
+            ("alpn", "h2"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(HTTPException) as blocked:
+                    await main.update_link(profile_id, make_request({field: value}))
+                self.assertEqual(blocked.exception.status_code, 403)
+
+        profile = main.LINKS[profile_id]
+        self.assertEqual(profile["protocol"], "shadowsocks-ws")
+        self.assertEqual(profile["port"], 443)
+        self.assertEqual(profile["fingerprint"], "chrome")
+
+    async def test_user_cannot_remove_the_final_inbound_profile(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "Keep one",
+        }))
+        user_id = created["user_id"]
+        profile_id = created["profiles"][0]["uuid"]
+
+        with self.assertRaises(HTTPException) as remove_error:
+            await main.remove_user_inbound(user_id, "builtin-vless-ws")
+        self.assertEqual(remove_error.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException) as legacy_delete_error:
+            await main.delete_link(profile_id)
+        self.assertEqual(legacy_delete_error.exception.status_code, 409)
+        self.assertIn(profile_id, main.LINKS)
+
+    async def test_user_can_remove_one_of_multiple_profiles_but_keep_the_rest(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Multiple",
+        }))
+        user_id = created["user_id"]
+        removed = await main.remove_user_inbound(user_id, "builtin-shadowsocks-ws")
+        self.assertEqual(removed["removed_inbound"], "builtin-shadowsocks-ws")
+        remaining = [
+            profile for profile in main.LINKS.values()
+            if str(profile.get("user_group_id") or "") == user_id
+        ]
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["protocol"], "vless-ws")
+
     async def test_invalid_or_duplicate_inbound_selection_is_rejected(self):
         with self.assertRaises(HTTPException) as invalid:
             await main.create_user(make_request({"inbound_ids": ["not-a-built-in"]}))
