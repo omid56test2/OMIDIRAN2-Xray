@@ -67,6 +67,7 @@ CAPABILITY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 SECRET_RE = re.compile(r"^(?:[0-9a-f]{32}|dd[0-9a-f]{32})$")
 
 BytesCallback = Callable[[str, int, int, str], None]
+ThrottleCallback = Callable[[str, int], Awaitable[None]]
 SendCallback = Callable[[bytes], Awaitable[None]]
 
 
@@ -347,6 +348,7 @@ class RelaySession:
         *,
         on_bytes: Optional[BytesCallback] = None,
         is_authorized: Optional[Callable[[str], bool]] = None,
+        on_throttle: Optional[ThrottleCallback] = None,
         reserve_pending: Optional[Callable[[int, int], bool]] = None,
         release_pending: Optional[Callable[[int, int], None]] = None,
     ):
@@ -358,6 +360,7 @@ class RelaySession:
         self.backend_port = int(backend_port)
         self.on_bytes = on_bytes
         self.is_authorized = is_authorized
+        self.on_throttle = on_throttle
         self._reserve_pending = reserve_pending
         self._release_pending = release_pending
         self.created_at = time.time()
@@ -532,6 +535,8 @@ class RelaySession:
             if len(stream.handshake) < 64:
                 return
             client_crypto = decode_client_handshake(bytes(stream.handshake), self.user_secret)
+            if self.on_throttle is not None:
+                await self.on_throttle(self.user_id, 64)
             backend_crypto = create_backend_handshake(
                 client_crypto.dc_tag, client_crypto.dc_id, self.backend_secret
             )
@@ -562,6 +567,8 @@ class RelaySession:
             raise RuntimeError("relay stream handshake did not initialise")
         for offset in range(0, len(payload), DATA_CHUNK):
             chunk = payload[offset:offset + DATA_CHUNK]
+            if self.on_throttle is not None:
+                await self.on_throttle(self.user_id, len(chunk))
             clear = stream.client_crypto.inbound.update(chunk)
             encrypted = stream.backend_crypto.outbound.update(clear)
             stream.writer.write(encrypted)
@@ -596,6 +603,8 @@ class RelaySession:
                 if not data:
                     break
                 self.touch()
+                if self.on_throttle is not None:
+                    await self.on_throttle(self.user_id, len(data))
                 stream.send_credit -= len(data)
                 if stream.backend_crypto is None or stream.client_crypto is None:
                     raise RuntimeError("relay crypto state is missing")
@@ -728,12 +737,14 @@ class SessionRegistry:
         backend_port: int,
         on_bytes: BytesCallback | None = None,
         is_authorized: Callable[[str], bool] | None = None,
+        on_throttle: ThrottleCallback | None = None,
     ) -> RelaySession | None:
         token = create_session_token(self.signing_key(), host)
         session = RelaySession(
             token, user_id, user_secret, backend_secret, backend_host, backend_port,
             on_bytes=on_bytes,
             is_authorized=is_authorized,
+            on_throttle=on_throttle,
             reserve_pending=self._reserve_global_pending,
             release_pending=self._release_global_pending,
         )
