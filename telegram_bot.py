@@ -1343,18 +1343,19 @@ def _format_detail(uid: str, l: dict) -> str:
     else:
         exp_txt = "بدون انقضا"
     proto = l.get("protocol", DEFAULT_PROTOCOL)
-    alpn = l.get("alpn") or f"پیش‌فرض"
     tok = (l.get("sub_token") or "").strip() or "—"
+    inbound_id = l.get("inbound_id")
+    readonly_inbound = inbound_id in BUILTIN_INBOUND_IDS
+    custom_uid = l.get("custom_uid") or "—"
     return (
         f"<b>{l.get('label','?')}</b>\n"
         f"وضعیت: {status}\n"
+        f"پروتکل: {_protocol_label(proto)}\n"
+        f"ترنسپورت: {'WebSocket · TLS' if readonly_inbound else 'Legacy'}\n"
+        f"Xray UID: <code>{custom_uid}</code>\n"
         f"مصرف: {fmt_bytes(l.get('used_bytes',0))} / {limit}\n"
         f"سرعت: {speed}\n"
         f"آی‌پی: {l.get('ip_limit',0) or 'نامحدود'}\n"
-        f"پروتکل: {_protocol_label(proto)}\n"
-        f"Fingerprint: {_fp_label(l.get('fingerprint', DEFAULT_FINGERPRINT))}\n"
-        f"ALPN: {alpn}\n"
-        f"پورت: {l.get('port', DEFAULT_PORT)}\n"
         f"Sub Token: <code>{tok}</code>\n"
         f"انقضا: {exp_txt}\n"
         f"UUID: <code>{uid}</code>"
@@ -1412,14 +1413,13 @@ def _wizard_summary(data: dict) -> str:
     days = data.get("expires_days", 0)
     days_txt = "بدون انقضا" if not days else f"{days} روز"
     proto = data.get("protocol", DEFAULT_PROTOCOL)
-    alpn = data.get("alpn") or "پیش‌فرض"
+    custom_uid = data.get("custom_uid") or "تولید خودکار"
     return (
         "🧩 خلاصه — تایید کن:\n\n"
-        f"برچسب: <b>{data.get('label','?')}</b>\n"
-        f"پروتکل: {_protocol_label(proto)}\n"
-        f"Fingerprint: {_fp_label(data.get('fingerprint', DEFAULT_FINGERPRINT))}\n"
-        f"ALPN: {alpn}\n"
-        f"پورت: {data.get('port', DEFAULT_PORT)}\n"
+        f"نام کاربر: <b>{data.get('label','?')}</b>\n"
+        f"UID در Xray Stats: <code>{custom_uid}</code>\n"
+        f"Inbound: {_protocol_label(proto)}\n"
+        f"ترنسپورت: WebSocket · TLS\n"
         f"حجم: {limit}\n"
         f"سرعت: {speed}\n"
         f"آی‌پی: {iplim}\n"
