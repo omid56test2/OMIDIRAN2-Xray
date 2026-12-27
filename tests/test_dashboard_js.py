@@ -28,6 +28,27 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn("async function createInbound()", DASHBOARD_HTML)
         self.assertNotIn("async function toggleInbound(", DASHBOARD_HTML)
 
+    def test_inbound_settings_are_hidden_from_user_edit_and_profile_removal_is_grouped(self):
+        self.assertIn('id="el-inbound-tuning"', DASHBOARD_HTML)
+        self.assertIn('id="el-port-wrap"', DASHBOARD_HTML)
+        self.assertIn('id="el-inbound-lock-note"', DASHBOARD_HTML)
+        self.assertIn("tuning.style.display=inboundManaged?'none':''", DASHBOARD_HTML)
+        self.assertIn("if(!inboundManaged)Object.assign(body,{fingerprint,alpn,port})", DASHBOARD_HTML)
+        self.assertIn("removeInboundFromUser", DASHBOARD_HTML)
+        self.assertIn("/inbounds/'+encodeURIComponent(inboundId)", DASHBOARD_HTML)
+        self.assertNotIn("onclick=\"deleteLink('${l.uuid}')\"", DASHBOARD_HTML)
+
+    def test_all_new_protocols_are_named_in_the_dashboard(self):
+        for label in (
+            "VLESS · WS",
+            "VMess · WS",
+            "Trojan · WS",
+            "Shadowsocks · WS",
+        ):
+            self.assertIn(label, DASHBOARD_HTML)
+        self.assertIn("Default Client Link", DASHBOARD_HTML)
+        self.assertIn("Xray Core · 4 WS profiles", DASHBOARD_HTML)
+
     def test_inline_scripts_parse_with_node(self):
         node = shutil.which("node")
         self.assertIsNotNone(node, "Node.js is required for dashboard JavaScript checks.")
