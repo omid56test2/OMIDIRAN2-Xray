@@ -204,6 +204,10 @@ async def lifespan(app: FastAPI):
     if builtin_changed:
         await save_state()
 
+    # Keep the built-in VIP account provisioned with the complete four-protocol
+    # set before Xray starts, using one shared Xray Client ID across all profiles.
+    await ensure_default_user_profiles()
+
     # Start Xray only in deployments that explicitly enable the migration.
     # The manager binds both its WS ingress and management API to loopback.
     if os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}:
@@ -1385,6 +1389,127 @@ async def ensure_default_link():
 
     if created:
         await save_state()
+
+
+DEFAULT_USER_LABEL = "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃"
+DEFAULT_USER_CLIENT_ID = "Telegram-ID-IRAN5090"
+
+
+async def ensure_default_user_profiles() -> bool:
+    """Keep the built-in VIP account in all four WebSocket Inbounds.
+
+    The default account is a single logical user: every protocol profile shares
+    the same Xray Client ID, quota and user-group identity, while each profile
+    keeps its own internal UUID for its WebSocket route.
+    """
+    async with LINKS_LOCK:
+        default_uid = next(
+            (uid for uid, link in LINKS.items() if link.get("is_default")),
+            None,
+        )
+        if not default_uid:
+            return False
+
+        base = LINKS[default_uid]
+        group_id = str(base.get("user_group_id") or default_uid)
+        if base.get("user_group_id") != group_id:
+            base["user_group_id"] = group_id
+
+        # Do not silently introduce a duplicate Xray Client ID in another user.
+        if _client_uuid_conflicts(
+            DEFAULT_USER_CLIENT_ID, set(BUILTIN_INBOUND_IDS),
+            ignore_user_group=group_id,
+        ):
+            current_id = base.get("client_uuid") or _profile_client_credential(default_uid, base)
+            try:
+                client_uuid = normalize_client_uuid(current_id)
+            except ValueError:
+                client_uuid = generate_uuid()
+            while _client_uuid_conflicts(
+                client_uuid, set(BUILTIN_INBOUND_IDS),
+                ignore_user_group=group_id,
+            ):
+                client_uuid = generate_uuid()
+            logger.warning(
+                "Default VIP Client ID %s is already assigned to another user; "
+                "keeping a unique existing/generated ID instead.",
+                DEFAULT_USER_CLIENT_ID,
+            )
+        else:
+            client_uuid = DEFAULT_USER_CLIENT_ID
+
+        changed = False
+        group_profiles = {
+            uid: link for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == group_id
+        }
+        for profile_id, profile in group_profiles.items():
+            desired = {
+                "label": DEFAULT_USER_LABEL,
+                "user_group_id": group_id,
+                "client_uuid": client_uuid,
+                "is_default": profile_id == default_uid,
+            }
+            family, _transport = split_protocol(profile.get("protocol"))
+            if family == "trojan":
+                desired["password"] = client_uuid
+            elif family == "shadowsocks":
+                desired["ss_password"] = client_uuid
+                desired["ss_method"] = profile.get("ss_method") or "aes-256-gcm"
+            for field, value in desired.items():
+                if profile.get(field) != value:
+                    profile[field] = value
+                    changed = True
+
+        template = dict(LINKS[default_uid])
+        assigned_inbounds = {
+            str(profile.get("inbound_id") or "")
+            for profile in group_profiles.values()
+            if profile.get("inbound_id")
+        }
+
+    if changed:
+        await save_state()
+
+    # Snapshot inbound definitions without holding a lock while make_link()
+    # performs its own inbound/link locking and persistence operations.
+    async with INBOUNDS_LOCK:
+        missing_inbounds = [
+            dict(INBOUNDS[inbound_id])
+            for inbound_id in BUILTIN_INBOUND_IDS
+            if inbound_id not in assigned_inbounds and inbound_id in INBOUNDS
+        ]
+
+    created_any = False
+    for inbound in missing_inbounds:
+        try:
+            await make_link(
+                label=DEFAULT_USER_LABEL,
+                limit_bytes=max(0, int(template.get("limit_bytes", 0) or 0)),
+                expires_at=template.get("expires_at"),
+                note=template.get("note") or "",
+                sub_id=template.get("sub_id"),
+                protocol=inbound.get("protocol") or DEFAULT_PROTOCOL,
+                fingerprint=inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
+                alpn=inbound.get("alpn") or "",
+                port=int(inbound.get("port") or DEFAULT_PORT),
+                ip_limit=max(0, int(template.get("ip_limit", 0) or 0)),
+                speed_limit_bytes=max(0, int(template.get("speed_limit_bytes", 0) or 0)),
+                sub_token=template.get("sub_token") or "",
+                inbound_id=inbound["id"],
+                user_group_id=group_id,
+                custom_uid=template.get("custom_uid") or "",
+                client_uuid=client_uuid,
+            )
+            created_any = True
+        except Exception:
+            logger.exception(
+                "Could not provision default VIP profile for Inbound %s",
+                inbound.get("id", "?"),
+            )
+
+    return changed or created_any
+
 
 # ── Basic endpoints ───────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
