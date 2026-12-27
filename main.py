@@ -2123,7 +2123,12 @@ async def list_inbounds(_=Depends(require_auth)):
         user_snapshot = [dict(value) for value in LINKS.values()]
     result = []
     for inbound_id, inbound in inbound_snapshot.items():
-        linked = [user for user in user_snapshot if user.get("inbound_id") == inbound_id]
+        linked = []
+        for user in user_snapshot:
+            if user.get("inbound_id") == inbound_id:
+                user_view = dict(user)
+                user_view["is_allowed"] = is_link_allowed(user)
+                linked.append(user_view)
         result.append(public_inbound(inbound, linked))
     result.sort(key=lambda item: (item.get("created_at") or "", item.get("remark") or ""), reverse=True)
     return {
@@ -2229,6 +2234,7 @@ async def list_users(request: Request, _=Depends(require_auth)):
             **link,
             "user_id": link["uuid"],
             "email": link.get("label") or "",
+            "allowed": is_link_allowed(link),
             "inbound": dict(inbound) if inbound else None,
         })
     return {"users": users, "count": len(users)}
