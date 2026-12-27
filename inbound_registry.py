@@ -81,7 +81,7 @@ def _legacy_record(protocol: str, port: int, inbound_id: str) -> dict[str, Any]:
         "alpn": "",
         "enabled": True,
         "source": "legacy-migration",
-        "runtime_mode": "existing-relay",
+        "runtime_mode": "xray-core" if transport == "ws" else "existing-relay",
         "listener_scope": "shared-ingress",
         "created_at": now,
         "updated_at": now,
@@ -121,6 +121,15 @@ def migrate_legacy_links(
 
         existing_id = str(link.get("inbound_id") or "")
         if existing_id and existing_id in inbounds:
+            # Records created by the first logical-profile release used
+            # "existing-relay" for every transport. WebSocket is now routed
+            # through the real Xray HandlerService; XHTTP remains on its
+            # existing adapter until its listener path is migrated.
+            existing = inbounds[existing_id]
+            family, transport, _mode = protocol_parts(protocol)
+            if transport == "ws" and family in {"vless", "vmess", "trojan"}:
+                existing["runtime_mode"] = "xray-core"
+                existing["transport"] = "ws"
             continue
 
         inbound_id = legacy_inbound_id(protocol, port)
@@ -187,7 +196,7 @@ def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
         "alpn": str(payload.get("alpn") or "").strip()[:100],
         "enabled": True,
         "source": "panel",
-        "runtime_mode": "existing-relay",
+        "runtime_mode": "xray-core" if transport == "ws" else "existing-relay",
         "listener_scope": "shared-ingress",
         "created_at": now,
         "updated_at": now,
