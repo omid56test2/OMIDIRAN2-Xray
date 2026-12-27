@@ -2182,15 +2182,22 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         # Shared identity and policy settings belong to the logical user, so
         # keep each protocol profile consistent. Activity and traffic counters
         # remain per-profile.
-        shared_fields = (
-            "label", "note", "custom_uid", "limit_bytes", "expires_at",
-            "ip_limit", "speed_limit_bytes", "sub_id",
-        )
+        shared_field_triggers = {
+            "label": "label",
+            "note": "note",
+            "custom_uid": "custom_uid",
+            "limit_bytes": "limit_value",
+            "expires_at": "expires_days",
+            "ip_limit": "ip_limit",
+            "speed_limit_bytes": "speed_limit_value",
+        }
         shared_updates = {
             field: link.get(field)
-            for field in shared_fields
-            if field in body or (field == "sub_id" and new_sub != "UNCHANGED")
+            for field, trigger in shared_field_triggers.items()
+            if trigger in body
         }
+        if new_sub != "UNCHANGED":
+            shared_updates["sub_id"] = link.get("sub_id")
         if shared_updates:
             for profile_id, profile in group_profiles.items():
                 if profile_id != uid:
