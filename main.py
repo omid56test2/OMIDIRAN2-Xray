@@ -1376,11 +1376,11 @@ async def subscription_single(uuid: str, request: Request):
     ]
     label = str(origin.get("label") or "User")
 
-    # Browser → restore the original OMID public subscription application.
+    # Browser → render the original dedicated OMID subscription details page.
     # VPN clients continue below to receive the Base64 subscription payload.
     if is_browser_request(request):
-        from public_page import get_public_page_html
-        return HTMLResponse(content=get_public_page_html(uuid, "sub"))
+        from public_page import get_single_config_page_html
+        return HTMLResponse(content=get_single_config_page_html(uuid))
 
     content = base64.b64encode("\n".join(lines).encode()).decode()
     return Response(
@@ -3220,6 +3220,118 @@ async def admin_all_data(request: Request, _=Depends(require_auth)):
 
 @app.get("/api/public/one/{uuid}")
 async def public_single_data(uuid: str, request: Request):
+    # A User URL may resolve by exact profile UUID, shared Sub Token, or
+    # logical User ID. Return account-wide quota plus every selected Inbound.
+    async with LINKS_LOCK:
+        real_uid, origin = find_link_by_key(uuid)
+        if origin:
+            user_group_id = str(origin.get("user_group_id") or real_uid)
+            user_profiles = [
+                (profile_id, dict(profile))
+                for profile_id, profile in LINKS.items()
+                if str(profile.get("user_group_id") or profile_id) == user_group_id
+            ]
+        else:
+            user_profiles = []
+
+    if origin and user_profiles:
+        host = get_host(request)
+        public_origin = get_public_origin(request)
+        used = logical_user_used_bytes(origin)
+        limit = int(origin.get("limit_bytes", 0) or 0)
+        remaining = max(0, limit - used) if limit > 0 else 0
+        up_bytes = 0
+        down_bytes = 0
+        connection_count = 0
+        last_online_values = []
+        profile_views = []
+
+        for profile_id, profile in user_profiles:
+            profile_used = max(0, int(profile.get("used_bytes", 0) or 0))
+            profile_up = max(0, int(profile.get("up_bytes", 0) or 0))
+            profile_down = max(0, int(profile.get("down_bytes", 0) or 0))
+            if profile_up + profile_down == 0 and profile_used > 0:
+                profile_up = int(profile_used * 0.3)
+                profile_down = profile_used - profile_up
+            up_bytes += profile_up
+            down_bytes += profile_down
+
+            profile_connections = [
+                connection for connection in connections.values()
+                if str(connection.get("uuid") or "") == profile_id
+            ]
+            connection_count += len(profile_connections)
+            for connection in profile_connections:
+                connected_at = connection.get("connected_at")
+                if connected_at:
+                    last_online_values.append(str(connected_at))
+            if profile.get("last_online"):
+                last_online_values.append(str(profile["last_online"]))
+
+            inbound_id = str(profile.get("inbound_id") or "")
+            inbound = INBOUNDS.get(inbound_id) or {}
+            inbound_name = str(
+                inbound.get("remark") or inbound.get("name") or inbound_id
+                or profile.get("protocol") or "Inbound"
+            )
+            client_link = vless_link_for_link(profile, profile_id, host)
+            profile_views.append({
+                "uuid": profile_id,
+                "label": inbound_name,
+                "inbound_name": inbound_name,
+                "inbound_id": inbound_id,
+                "protocol": profile.get("protocol", DEFAULT_PROTOCOL),
+                "active": is_link_allowed(profile),
+                "expired": is_link_expired(profile),
+                "used_bytes": profile_used,
+                "used_fmt": fmt_bytes(profile_used),
+                "connections": len(profile_connections),
+                "client_link": client_link,
+                "vless_link": client_link,
+            })
+
+        profile_views.sort(key=lambda item: (item["label"].casefold(), item["uuid"]))
+        first_profile_id, first_profile = user_profiles[0]
+        first_client_link = vless_link_for_link(first_profile, first_profile_id, host)
+        token = (str(origin.get("sub_token") or "").strip()
+                 or str(origin.get("user_group_id") or real_uid))
+        expiry = origin.get("expires_at")
+        expired = is_link_expired(origin)
+        active = any(item["active"] for item in profile_views)
+        last_online = max(last_online_values) if last_online_values else None
+
+        return {
+            "shared_user": True,
+            "uuid": str(origin.get("user_group_id") or real_uid),
+            "label": str(origin.get("label") or origin.get("email") or "User"),
+            "note": str(origin.get("note") or ""),
+            "active": active,
+            "expired": expired,
+            "protocol": profile_views[0]["protocol"] if len(profile_views) == 1 else "multi",
+            "used_bytes": used,
+            "used_fmt": fmt_bytes(used),
+            "limit_bytes": limit,
+            "limit_fmt": "∞" if limit == 0 else fmt_bytes(limit),
+            "remaining_bytes": remaining,
+            "remaining_fmt": "∞" if limit == 0 else fmt_bytes(remaining),
+            "up_bytes": up_bytes,
+            "up_fmt": fmt_bytes(up_bytes),
+            "down_bytes": down_bytes,
+            "down_fmt": fmt_bytes(down_bytes),
+            "expires_at": expiry,
+            "last_online": last_online,
+            "custom_uid": origin.get("custom_uid", ""),
+            "client_link": first_client_link,
+            "vless_link": first_client_link,
+            "sub_url": f"{public_origin}/sub/{token}",
+            "connections": connection_count,
+            "ip_limit": int(origin.get("ip_limit", 0) or 0),
+            "speed_limit_bytes": int(origin.get("speed_limit_bytes", 0) or 0),
+            "profiles": profile_views,
+            "profile_count": len(profile_views),
+        }
+
+    # Legacy single-profile URLs remain supported.
     async with LINKS_LOCK:
         link = LINKS.get(uuid)
     if not link:
@@ -3228,15 +3340,12 @@ async def public_single_data(uuid: str, request: Request):
     allowed = is_link_allowed(link)
     conn_count = sum(1 for c in connections.values() if c.get("uuid") == uuid)
 
-    # Real, persisted per-direction counters (written by check_and_use in the relays).
-    # up   = client -> server (what the user uploaded)
-    # down = server -> client (what the user downloaded)
     last_online = None
-    for c in connections.values():
-        if c.get("uuid") == uuid:
-            ca = c.get("connected_at")
-            if ca and (last_online is None or ca > last_online):
-                last_online = ca
+    for connection in connections.values():
+        if connection.get("uuid") == uuid:
+            connected_at = connection.get("connected_at")
+            if connected_at and (last_online is None or connected_at > last_online):
+                last_online = connected_at
     if last_online is None:
         last_online = link.get("last_online")
 
@@ -3244,15 +3353,13 @@ async def public_single_data(uuid: str, request: Request):
     up_bytes = int(link.get("up_bytes", 0) or 0)
     down_bytes = int(link.get("down_bytes", 0) or 0)
     if up_bytes + down_bytes == 0 and used > 0:
-        # Legacy link created before per-direction tracking existed:
-        # no real split is available, so fall back to an estimate once.
         up_bytes = int(used * 0.3)
         down_bytes = used - up_bytes
     limit = int(link.get("limit_bytes", 0) or 0)
     remaining = max(0, limit - used) if limit > 0 else 0
-
     proto = link.get("protocol", DEFAULT_PROTOCOL)
     sub_slug = (link.get("sub_token") or "").strip() or uuid
+    client_link = vless_link_for_link(link, uuid, host)
 
     return {
         "uuid": uuid,
@@ -3274,12 +3381,24 @@ async def public_single_data(uuid: str, request: Request):
         "expires_at": link.get("expires_at"),
         "last_online": last_online,
         "custom_uid": link.get("custom_uid", ""),
-        "client_link": vless_link_for_link(link, uuid, host),
-        "vless_link": vless_link_for_link(link, uuid, host),  # backwards-compatible alias
-        "sub_url": f"https://{host}/sub/{sub_slug}",
+        "client_link": client_link,
+        "vless_link": client_link,
+        "sub_url": f"{get_public_origin(request)}/sub/{sub_slug}",
         "connections": conn_count,
         "ip_limit": link.get("ip_limit", 0),
         "speed_limit_bytes": link.get("speed_limit_bytes", 0),
+        "profiles": [{
+            "uuid": uuid,
+            "label": link.get("label", "Config"),
+            "protocol": proto,
+            "active": allowed,
+            "expired": is_link_expired(link),
+            "used_bytes": used,
+            "connections": conn_count,
+            "client_link": client_link,
+            "vless_link": client_link,
+        }],
+        "profile_count": 1,
     }
 
 # ═══════════════════════════════════════════════════════════════════════════
