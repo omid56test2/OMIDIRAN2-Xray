@@ -1307,7 +1307,7 @@ def build_socks5_status_link(profile: dict) -> str:
     else:
         days_left = "∞"
 
-    remark = f"Username: {username} | 📊{volume_status} | ⏳{days_left}D"
+    remark = f"{username} | 📊{volume_status} | ⏳{days_left}D"
     return f"socks5://127.0.0.1:1080#{quote(remark, safe='')}"
 
 
