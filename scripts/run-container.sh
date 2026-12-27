@@ -420,8 +420,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:$RELAY_PORT;
         proxy_http_version 1.1;
-        proxy_set_header Host \$http_host;
-        proxy_set_header X-Forwarded-Host \$http_host;
+        proxy_set_header Host $PUBLIC_HOST;
+        proxy_set_header X-Forwarded-Host $PUBLIC_HOST;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For \$webproxy_client_ip;
         proxy_set_header Upgrade \$http_upgrade;
