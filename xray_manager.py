@@ -135,11 +135,15 @@ class XrayManager:
                 candidate = 12000
             if candidate == start:
                 raise RuntimeError("No free private Xray listener ports are available.")
+        legacy_vless = (
+            normalize_protocol(inbound.get("protocol")) == "vless-ws"
+            and inbound.get("source") == "legacy-migration"
+        )
         return {
-            "tag": self._tag(inbound_id),
+            "tag": "omid-vless-ws" if legacy_vless else self._tag(inbound_id),
             "host": self.listen_host,
             "port": candidate,
-            "path": self._path(inbound_id),
+            "path": "/vless" if legacy_vless else self._path(inbound_id),
             "protocol": normalize_protocol(inbound.get("protocol")),
             "family": protocol_parts(inbound.get("protocol"))[0],
         }
@@ -168,13 +172,7 @@ class XrayManager:
                 "level": 0,
             }
         if family == "vmess":
-            return {
-                "id": uid,
-                "alterId": 0,
-                "security": "auto",
-                "email": email,
-                "level": 0,
-            }
+            return {"id": uid, "email": email, "level": 0}
         return {"id": uid, "email": email, "level": 0}
 
     def _build_inbound(
