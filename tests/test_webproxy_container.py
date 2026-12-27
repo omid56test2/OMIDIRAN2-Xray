@@ -45,8 +45,8 @@ class WebProxyContainerTests(unittest.TestCase):
 
     def test_private_backends_and_panel_upstream_use_loopback_only(self):
         self.assertIn('APP_PORT="${WEBPROXY_APP_PORT:-8100}"', self.script)
-        self.assertIn('RELAY_PORT="${WEBPROXY_RELAY_PORT:-18080}"', self.script)
-        self.assertIn('ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-18081}"', self.script)
+        self.assertIn('RELAY_PORT="${WEBPROXY_RELAY_PORT:-8080}"', self.script)
+        self.assertIn('ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-8081}"', self.script)
         self.assertIn('BACKEND_PORT="${WEBPROXY_BACKEND_PORT:-2398}"', self.script)
         self.assertIn('STATS_PORT="${WEBPROXY_STATS_PORT:-8888}"', self.script)
         self.assertIn('f"http://127.0.0.1:{os.environ[\'WEBPROXY_APP_PORT\']}"', self.script)
@@ -59,7 +59,7 @@ class WebProxyContainerTests(unittest.TestCase):
             if line.strip().startswith("EXPOSE ")
         ]
         self.assertEqual(expose_lines, ["EXPOSE 8000"])
-        for private_port in ("8100", "18080", "18081", "2398", "8888"):
+        for private_port in ("8100", "8080", "8081", "2398", "8888"):
             self.assertNotIn(f"EXPOSE {private_port}", self.dockerfile)
 
     def test_gateway_hides_access_uris_and_preserves_websocket_upgrade(self):
@@ -74,9 +74,21 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("proxy_set_header X-Forwarded-For \\$webproxy_client_ip;", self.script)
         self.assertNotIn("proxy_add_x_forwarded_for", self.script)
 
+
+    def test_profile_changes_reload_only_the_webproxy_children(self):
+        self.assertIn('trap handle_reload USR1', self.script)
+        self.assertIn('RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"', self.script)
+        self.assertIn('RELOAD_STATUS_FILE="$WEBPROXY_DIR/reload.status"', self.script)
+        self.assertIn('printf \\'%s %s\\\\n\\' "$request_id" "$result"', self.script)
+        self.assertIn('reload_webproxy_services "$request_id"', self.script)
+        self.assertIn('stop_child "$RELAY_PID"', self.script)
+        self.assertIn('stop_child "$MTPROXY_PID"', self.script)
+        self.assertNotIn('stop_child "$APP_PID"', self.script)
+
     def test_private_relay_readiness_is_checked_before_public_gateway_starts(self):
         self.assertIn('curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz"', self.script)
-        self.assertLess(self.script.index("relay_ready=1"), self.script.index("nginx -g 'daemon off;'"))
+        self.assertIn('if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz"', self.script)
+        self.assertLess(self.script.index('if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz"'), self.script.index("nginx -g 'daemon off;'"))
 
 
 if __name__ == "__main__":
