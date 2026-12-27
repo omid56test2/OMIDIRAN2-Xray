@@ -944,9 +944,10 @@ def build_vless_remark(
     usage_bytes: int | None = None,
     limit_bytes: int | None = None,
     expires_at: str | None = None,
+    name_override: str | None = None,
 ) -> str:
-    """Build the client-visible name; only one link per logical User carries status."""
-    name = str(link.get("label") or "Config").strip() or "Config"
+    """Build a client-visible name, optionally using the fixed Inbound remark."""
+    name = str(name_override or link.get("label") or "Config").strip() or "Config"
     if not include_usage:
         return name
 
@@ -1138,6 +1139,7 @@ def vless_link_for_link(
     usage_bytes: int | None = None,
     limit_bytes: int | None = None,
     expires_at: str | None = None,
+    remark_override: str | None = None,
 ) -> str:
     """Return the correct share link for all supported protocols and transports."""
     proto = normalize_protocol(link.get("protocol", DEFAULT_PROTOCOL))
@@ -1148,6 +1150,7 @@ def vless_link_for_link(
         usage_bytes=usage_bytes,
         limit_bytes=limit_bytes,
         expires_at=expires_at,
+        name_override=remark_override,
     )
     client_uuid = str(link.get("client_uuid") or uid).strip()
 
@@ -1277,37 +1280,87 @@ def fmt_bytes(b: int) -> str:
     return f"{b/1024**3:.2f} GB"
 
 
-def subscription_link_lines(profiles: list[tuple[str, dict]], host: str) -> list[str]:
-    """Build a subscription with one usage/expiry status remark per logical User.
+def build_socks5_status_link(profile_id: str, profile: dict) -> str:
+    """Build a display-only SOCKS5 entry carrying the logical User's account status.
 
-    All usable Inbound profiles remain importable. The first usable profile of
-    each user carries the shared account status; the remaining profiles show
-    only the user-selected name, avoiding repeated quota/expiry decorations.
+    This loopback endpoint is intentionally metadata-only: no SOCKS listener is
+    created by the panel, so clients must not treat it as a working proxy.
+    """
+    client_id = str(
+        profile.get("client_uuid")
+        or _profile_client_credential(profile_id, profile)
+        or profile_id
+    ).strip()
+    used = logical_user_used_bytes(profile)
+    total = max(0, int(profile.get("limit_bytes", 0) or 0))
+    if total > 0:
+        remaining = max(0, total - used)
+        volume_status = f"{fmt_bytes(remaining)}/{fmt_bytes(total)}"
+    else:
+        volume_status = "UNLIMITED/UNLIMITED"
+
+    expiry_value = profile.get("expires_at")
+    if expiry_value:
+        try:
+            exp_dt = datetime.fromisoformat(str(expiry_value))
+            remaining_seconds = (exp_dt - datetime.now()).total_seconds()
+            days_left = max(0, int((remaining_seconds + 86399) // 86400))
+        except (TypeError, ValueError):
+            days_left = "?"
+    else:
+        days_left = "∞"
+
+    remark = f"ID: {client_id} | 📊{volume_status} | ⏳{days_left}D"
+    return f"socks5://127.0.0.1:1080#{quote(remark, safe='')}"
+
+
+def subscription_link_lines(profiles: list[tuple[str, dict]], host: str) -> list[str]:
+    """Build per-User metadata SOCKS5 entry followed by that User's real Inbound links.
+
+    Each logical User receives one display-only loopback SOCKS5 entry containing
+    Client ID, remaining quota and remaining days. Actual protocol links are named
+    after their Inbound remarks (not the User label).
     """
     inbound_order = {inbound_id: index for index, inbound_id in enumerate(BUILTIN_INBOUND_IDS)}
-    ordered = sorted(
-        enumerate(profiles),
-        key=lambda item: (
-            inbound_order.get(str(item[1][1].get("inbound_id") or ""), len(inbound_order)),
-            item[0],
-        ),
-    )
-    status_added: set[str] = set()
-    lines: list[str] = []
-    for _original_index, (profile_id, profile) in ordered:
+    user_groups: dict[str, list[tuple[int, str, dict]]] = {}
+    for original_index, (profile_id, profile) in enumerate(profiles):
         group_id = str(profile.get("user_group_id") or profile_id)
-        include_usage = group_id not in status_added
-        if include_usage:
-            status_added.add(group_id)
-        lines.append(vless_link_for_link(
-            profile,
-            profile_id,
-            host,
-            include_usage=include_usage,
-            usage_bytes=logical_user_used_bytes(profile) if include_usage else None,
-            limit_bytes=int(profile.get("limit_bytes", 0) or 0) if include_usage else None,
-            expires_at=profile.get("expires_at") if include_usage else None,
-        ))
+        user_groups.setdefault(group_id, []).append((original_index, profile_id, profile))
+
+    lines: list[str] = []
+    for grouped_profiles in user_groups.values():
+        ordered = sorted(
+            grouped_profiles,
+            key=lambda item: (
+                inbound_order.get(str(item[2].get("inbound_id") or ""), len(inbound_order)),
+                item[0],
+            ),
+        )
+        status_profile_id, status_profile = ordered[0][1], ordered[0][2]
+        lines.append(build_socks5_status_link(status_profile_id, status_profile))
+
+        for _original_index, profile_id, profile in ordered:
+            inbound_id = str(profile.get("inbound_id") or "")
+            inbound = INBOUNDS.get(inbound_id) or {}
+            inbound_remark = str(inbound.get("remark") or "").strip()
+            if not inbound_remark:
+                protocol_names = {
+                    "vless-ws": "VLESS · WebSocket",
+                    "vmess-ws": "VMess · WebSocket",
+                    "trojan-ws": "Trojan · WebSocket",
+                    "shadowsocks-ws": "Shadowsocks · WebSocket",
+                }
+                inbound_remark = protocol_names.get(
+                    normalize_protocol(profile.get("protocol")),
+                    "Inbound",
+                )
+            lines.append(vless_link_for_link(
+                profile,
+                profile_id,
+                host,
+                include_usage=False,
+                remark_override=inbound_remark,
+            ))
     return lines
 
 def unique_ips_for_uuid(uuid: str) -> set:
@@ -1630,11 +1683,12 @@ async def subscription_all(request: Request):
         raise HTTPException(status_code=401, detail="unauthorized")
     host = get_host(request)
     async with LINKS_LOCK:
-        lines = [
-            vless_link_for_link(d, uid, host)
-            for uid, d in LINKS.items()
-            if is_link_allowed(d)
+        subscription_profiles = [
+            (uid, dict(profile))
+            for uid, profile in LINKS.items()
+            if is_link_allowed(profile)
         ]
+    lines = subscription_link_lines(subscription_profiles, host)
     content = base64.b64encode("\n".join(lines).encode()).decode()
     return Response(content=content, media_type="text/plain")
 
