@@ -2121,9 +2121,229 @@ async def ensure_default_user_profiles() -> bool:
     return changed or created_any
 
 
+def _native_twp_request_host_matches(request: Request, host: str) -> bool:
+    supplied = str(request.headers.get("host") or "").strip().lower()
+    return supplied in {host.lower(), host.lower() + ":443"}
+
+
+async def _native_twp_bridge_response(request: Request) -> HTMLResponse | None:
+    if not webproxy_native_enabled():
+        return None
+    pairs = list(request.query_params.multi_items())
+    if len(pairs) != 1 or pairs[0][0] != "bridge":
+        return None
+    candidate = str(pairs[0][1] or "")
+    host = webproxy_public_hostname()
+    if not host or not _native_twp_request_host_matches(request, host):
+        return None
+    if not webproxy_runtime_configured() or not (INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True):
+        return None
+    try:
+        signing_key = _webproxy_signing_key()
+    except Exception:
+        logger.exception("Native Web Proxy signing key is not available.")
+        return None
+
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        assignments = {key: dict(value) for key, value in WEBPROXY_ASSIGNMENTS.items()}
+    matches = []
+    for user_id, assignment in assignments.items():
+        if not _native_webproxy_user_allowed(user_id):
+            continue
+        try:
+            secret = native_twp.decode_proxy_secret(str(assignment.get("secret") or ""))
+        except ValueError:
+            continue
+        if native_twp.capability_matches(candidate, secret, host):
+            matches.append(str(user_id))
+    if len(matches) != 1:
+        return None
+
+    bootstrap = native_twp.create_bootstrap_token(signing_key, matches[0], host)
+    html, csp = native_twp.render_bridge_page(host, bootstrap)
+    return HTMLResponse(content=html, headers={
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": csp,
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-DNS-Prefetch-Control": "off",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    })
+
+
+@app.post("/api/v1/session")
+async def native_twp_create_session(request: Request):
+    if not webproxy_native_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+    host = webproxy_public_hostname()
+    if not host or not _native_twp_request_host_matches(request, host):
+        raise HTTPException(status_code=404, detail="Not found")
+    if not webproxy_runtime_configured() or not (INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True):
+        raise HTTPException(status_code=404, detail="Web Proxy unavailable")
+    if not re.match(r"^application/octet-stream(?:\\s*;.*)?$", request.headers.get("content-type", ""), re.I):
+        raise HTTPException(status_code=415, detail="Unsupported content type")
+    authorization = str(request.headers.get("authorization") or "")
+    bootstrap = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    try:
+        signing_key = _webproxy_signing_key()
+        verified = native_twp.verify_bootstrap_token(signing_key, bootstrap, host)
+    except Exception:
+        verified = None
+    if not verified:
+        raise HTTPException(status_code=404, detail="Invalid bootstrap token")
+
+    body = await request.body()
+    if len(body) > 65536 or not native_twp.is_hello_frame(body):
+        raise HTTPException(status_code=400, detail="Invalid Web Proxy HELLO frame")
+    user_id, nonce = verified
+    if not _native_webproxy_user_allowed(user_id):
+        raise HTTPException(status_code=404, detail="Not authorized")
+    registry = _native_twp_registry()
+    if not await registry.consume_bootstrap(nonce, time.time() + 120):
+        raise HTTPException(status_code=409, detail="Bootstrap token already used")
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        assignment = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
+    try:
+        user_secret = native_twp.decode_proxy_secret(str(assignment.get("secret") or ""))
+        backend_secret = _webproxy_backend_secret_bytes()
+        backend_port = int(os.environ.get("WEBPROXY_BACKEND_PORT", "2398") or 2398)
+        if not 1 <= backend_port <= 65535:
+            raise ValueError("Invalid MTProxy backend port")
+        session = await registry.create(
+            host=host,
+            user_id=user_id,
+            user_secret=user_secret,
+            backend_secret=backend_secret,
+            backend_host="127.0.0.1",
+            backend_port=backend_port,
+            on_bytes=_native_twp_account,
+            is_authorized=_native_webproxy_user_allowed,
+        )
+    except Exception as exc:
+        logger.exception("Could not create native Web Proxy session.")
+        raise HTTPException(status_code=503, detail="Web Proxy relay is not ready") from exc
+
+    log_activity("connection", f"Native Web Proxy session created for user {user_id[:8]}", "info")
+    return Response(
+        content=native_twp.WELCOME_FRAME,
+        status_code=200,
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Session-Token": session.token,
+            "X-Carrier-Mode": "websocket",
+            "X-Down-Cursor": "0",
+        },
+    )
+
+
+@app.delete("/api/v1/session")
+async def native_twp_delete_session(request: Request):
+    if not webproxy_native_enabled():
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    host = webproxy_public_hostname()
+    authorization = str(request.headers.get("authorization") or "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    try:
+        valid = bool(host and native_twp.verify_session_token(_webproxy_signing_key(), host, token))
+    except Exception:
+        valid = False
+    if valid:
+        await _native_twp_registry().drop(token, "client_session_delete")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@app.websocket("/api/v1/ws")
+async def native_twp_websocket(ws: WebSocket):
+    if not webproxy_native_enabled():
+        await ws.close(code=1008, reason="unavailable")
+        return
+    host = webproxy_public_hostname()
+    if not host or not _native_twp_request_host_matches(ws, host):
+        await ws.close(code=1008, reason="invalid host")
+        return
+    protocols = [
+        item.strip() for item in (ws.headers.get("sec-websocket-protocol") or "").split(",")
+        if item.strip()
+    ]
+    expected_protocol = next((p for p in protocols if p.startswith("tproxy-v1.")), "")
+    token = expected_protocol[len("tproxy-v1."):] if expected_protocol else ""
+    try:
+        signing_key = _webproxy_signing_key()
+        valid_token = native_twp.verify_session_token(signing_key, host, token)
+    except Exception:
+        valid_token = False
+    if not valid_token:
+        await ws.close(code=1008, reason="unauthorized")
+        return
+    registry = _native_twp_registry()
+    session = await registry.get(token)
+    if session is None or session.closed or not _native_webproxy_user_allowed(session.user_id):
+        await registry.drop(token, "unauthorized_websocket")
+        await ws.close(code=1008, reason="not authorized")
+        return
+
+    async def send_frame(data: bytes):
+        await ws.send_bytes(data)
+
+    if not await session.attach(send_frame):
+        await ws.close(code=1008, reason="session already attached")
+        return
+
+    forwarded_ip = str(ws.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+    if not forwarded_ip and ws.client:
+        forwarded_ip = str(ws.client.host)
+    connection_id = secrets.token_urlsafe(9)
+    profile_id = next(
+        (key for key, link in LINKS.items()
+         if str(link.get("user_group_id") or key) == session.user_id),
+        "",
+    )
+    connections[connection_id] = {
+        "uuid": profile_id,
+        "ip": forwarded_ip or "Unknown",
+        "transport": "telegram-webproxy",
+        "connected_at": datetime.now().isoformat(),
+        "bytes": 0,
+    }
+    NATIVE_TWP_CONNECTIONS[token] = connection_id
+    await ws.accept(subprotocol=expected_protocol)
+    try:
+        while True:
+            message = await ws.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
+            payload = message.get("bytes")
+            if payload is None:
+                await session.shutdown("text_message_not_allowed")
+                await ws.close(code=1003, reason="binary frames required")
+                break
+            if not payload:
+                continue
+            if not _native_webproxy_user_allowed(session.user_id):
+                await registry.drop(token, "user_no_longer_authorized")
+                await ws.close(code=1008, reason="not authorized")
+                break
+            await session.on_ws_message(bytes(payload))
+            if session.closed:
+                break
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("Native Web Proxy WebSocket failed.")
+        stats["total_errors"] += 1
+    finally:
+        NATIVE_TWP_CONNECTIONS.pop(token, None)
+        connections.pop(connection_id, None)
+        await registry.drop(token, "websocket_closed")
+
+
 # ── Basic endpoints ───────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
+    native_bridge = await _native_twp_bridge_response(request)
+    if native_bridge is not None:
+        return native_bridge
     token = request.cookies.get(SESSION_COOKIE)
     if await is_valid_session(token):
         return RedirectResponse(url="/dashboard")
