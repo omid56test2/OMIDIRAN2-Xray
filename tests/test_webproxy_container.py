@@ -5,14 +5,18 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+from public_host import configured_public_host
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run-container.sh"
 DOCKERFILE = ROOT / "Dockerfile"
 HOST_DETECTOR = ROOT / "scripts" / "detect-public-host.py"
+NAT_DETECTOR = ROOT / "scripts" / "detect-mtproxy-nat.sh"
 PORT_ALLOCATOR = ROOT / "scripts" / "resolve-webproxy-ports.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "webproxy-container.yml"
 
@@ -21,6 +25,8 @@ class WebProxyContainerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.script = SCRIPT.read_text(encoding="utf-8")
+        cls.main = (ROOT / "main.py").read_text(encoding="utf-8")
+        cls.nat_detector = NAT_DETECTOR.read_text(encoding="utf-8")
         cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
         cls.port_allocator = PORT_ALLOCATOR.read_text(encoding="utf-8")
@@ -80,6 +86,27 @@ class WebProxyContainerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "panel.example.up.railway.app")
+
+    def test_canonical_public_host_beats_regional_request_fallbacks(self):
+        self.assertEqual(
+            configured_public_host({
+                "PUBLIC_HOSTNAME": "https://omid-iran.go.altare.global:443/",
+                "RAILWAY_PUBLIC_DOMAIN": "nl-ams05.altare.global:28943",
+            }),
+            "omid-iran.go.altare.global",
+        )
+        self.assertEqual(
+            configured_public_host({"WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.com"}),
+            "proxy.example.com",
+        )
+
+    def test_panel_and_public_origins_use_canonical_host_before_request_headers(self):
+        self.assertIn("from public_host import configured_public_host", self.main)
+        self.assertIn('"host": configured_public_host() or "localhost"', self.main)
+        get_host = self.main.split("def get_host(", 1)[1].split("def get_scheme(", 1)[0]
+        get_origin = self.main.split("def get_public_origin(", 1)[1].split("def generate_uuid(", 1)[0]
+        self.assertLess(get_host.index("configured_public_host()"), get_host.index("if request is not None:"))
+        self.assertLess(get_origin.index("configured_public_host()"), get_origin.index("if request is not None:"))
 
     def test_explicit_hostname_override_has_priority_and_is_normalized(self):
         env = {
@@ -186,7 +213,15 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('chmod 711 "$WEBPROXY_DIR"', self.script)
         self.assertIn('chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
         self.assertIn('args=(/usr/local/bin/mtproto-proxy -u nobody', self.script)
-        self.assertIn('-M 1 -c 512 -C 512 "$PROXY_CONFIG_FILE"', self.script)
+        self.assertIn('-M 1 -c 512 -C 512)', self.script)
+        self.assertIn('args+=(--nat-info "$WEBPROXY_NAT_INFO")', self.script)
+        self.assertIn('args+=("$PROXY_CONFIG_FILE")', self.script)
+        self.assertLess(
+            self.script.index('args+=(--nat-info "$WEBPROXY_NAT_INFO")'),
+            self.script.index('args+=("$PROXY_CONFIG_FILE")'),
+        )
+        self.assertIn('bash /app/scripts/detect-mtproxy-nat.sh', self.script)
+        self.assertIn("iproute2", self.dockerfile)
         self.assertNotIn('-C 4096', self.script)
         self.assertIn('MTProxy exited during startup', self.script)
         self.assertIn('sed -E \'s/[[:xdigit:]]{32,}/[redacted-hex]/g\'', self.script)
@@ -195,6 +230,9 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("access_log off;", self.script)
         self.assertIn("proxy_set_header Upgrade \\$http_upgrade;", self.script)
         self.assertIn("proxy_set_header Connection \\$connection_upgrade;", self.script)
+        self.assertIn("proxy_set_header Host $PUBLIC_HOST;", self.script)
+        self.assertIn("proxy_set_header X-Forwarded-Host $PUBLIC_HOST;", self.script)
+        self.assertNotIn("proxy_set_header Host \\$http_host;", self.script)
         self.assertIn("proxy_buffering off;", self.script)
         self.assertIn("proxy_request_buffering off;", self.script)
 
@@ -219,6 +257,59 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz"', self.script)
         self.assertLess(self.script.index('if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz"'), self.script.index("nginx -g 'daemon off;'"))
 
+
+    def _run_nat_detector(self, local_ip="172.18.0.5", public_ip="8.8.8.8", override=""):
+        with tempfile.TemporaryDirectory() as temporary:
+            bin_dir = Path(temporary)
+            ip_command = bin_dir / "ip"
+            curl_command = bin_dir / "curl"
+            ip_command.write_text(
+                '#!/bin/sh\\nprintf "149.154.175.50 via 172.18.0.1 dev eth0 src %s uid 0\\n" "$MOCK_LOCAL_IP"\\n',
+                encoding="utf-8",
+            )
+            curl_command.write_text(
+                '#!/bin/sh\\nif [ -n "${MOCK_PUBLIC_IP:-}" ]; then printf "%s\\n" "$MOCK_PUBLIC_IP"; exit 0; fi\\nexit 22\\n',
+                encoding="utf-8",
+            )
+            ip_command.chmod(0o755)
+            curl_command.chmod(0o755)
+            env = {
+                "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+                "MOCK_LOCAL_IP": local_ip,
+                "MOCK_PUBLIC_IP": public_ip,
+            }
+            if override:
+                env["WEBPROXY_NAT_INFO"] = override
+            return subprocess.run(
+                ["bash", str(NAT_DETECTOR)],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+
+    def test_mtproxy_nat_detection_maps_container_ip_to_public_egress_ip(self):
+        result = self._run_nat_detector()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "172.18.0.5:8.8.8.8")
+
+    def test_mtproxy_nat_detection_returns_empty_for_direct_public_route(self):
+        result = self._run_nat_detector(local_ip="8.8.8.8", public_ip="8.8.8.8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+
+    def test_mtproxy_nat_detection_fails_closed_when_private_route_has_no_public_ip(self):
+        result = self._run_nat_detector(local_ip="172.18.0.5", public_ip="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("public egress IPv4 could not be detected", result.stderr)
+        self.assertIn("WEBPROXY_NAT_INFO=172.18.0.5:<public-ip>", result.stderr)
+
+    def test_mtproxy_nat_override_is_validated_and_used(self):
+        result = self._run_nat_detector(
+            local_ip="172.18.0.5", public_ip="", override="172.18.0.5:8.8.8.8"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "172.18.0.5:8.8.8.8")
+        invalid = self._run_nat_detector(override="not-an-ip:8.8.8.8")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("invalid local IPv4", invalid.stderr)
 
 if __name__ == "__main__":
     unittest.main()
