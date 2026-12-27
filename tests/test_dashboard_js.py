@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pages import DASHBOARD_HTML
+from pages import DASHBOARD_HTML, LANG_CENTER_JS
 
 
 class DashboardJavaScriptTests(unittest.TestCase):
@@ -138,16 +138,28 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn('id="cp-new"', DASHBOARD_HTML)
 
     def test_new_admin_and_connection_labels_are_in_translation_dictionary_before_rules(self):
-        rules_index = DASHBOARD_HTML.index("const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)")
-        for phrase in (
+        shared_rules = LANG_CENTER_JS.index("const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)")
+        shared_phrases = (
             "Current Account",
             "New Account Credentials",
             "Connected Users",
             "Live Session Traffic",
             "Account traffic used",
             "Session traffic may reset on reconnect",
-        ):
-            self.assertLess(DASHBOARD_HTML.index(phrase), rules_index)
+        )
+        for phrase in shared_phrases:
+            self.assertLess(LANG_CENTER_JS.index(phrase), shared_rules)
+
+        # The Dashboard has its own local dictionary as well. Locate its
+        # nearest mapping block instead of matching earlier visible HTML text.
+        exact_index = DASHBOARD_HTML.index("const OMID_EXACT_FA=")
+        local_map_start = DASHBOARD_HTML.rfind("Object.assign(OMID_EN_TO_FA, {", 0, exact_index)
+        self.assertGreaterEqual(local_map_start, 0)
+        local_rules = DASHBOARD_HTML.index(
+            "const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)", exact_index
+        )
+        for phrase in shared_phrases:
+            self.assertLess(DASHBOARD_HTML.index(phrase, local_map_start), local_rules)
         self.assertIn("return (Date.parse(b.connected_at||'')||0)-(Date.parse(a.connected_at||'')||0)", DASHBOARD_HTML)
 
     def test_connections_monitor_shows_stable_account_usage_and_live_sessions(self):
