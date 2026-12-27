@@ -3,7 +3,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
+import shutil
 import struct
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -32,6 +36,34 @@ def make_client_material(secret: bytes, dc_tag: int = 0xEFEFEFEF, dc_id: int = 2
 
 
 class NativeRelayCryptoTests(unittest.TestCase):
+    def test_rendered_bridge_javascript_parses_when_node_is_available(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is not installed in this test environment")
+        html, _csp = relay.render_bridge_page(
+            "proxy.example.test", "b" * 43
+        )
+        match = re.search(
+            r'<script nonce="[^"]+">([\\s\\S]*?)</script>',
+            html,
+        )
+        self.assertIsNotNone(match, "rendered bridge script was not found")
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".js", delete=False
+        ) as handle:
+            handle.write(match.group(1))
+            script_path = handle.name
+        try:
+            result = subprocess.run(
+                [node, "--check", script_path],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.unlink(script_path)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
     def test_user_handshake_is_validated_and_directional_ciphers_continue(self):
         secret = bytes.fromhex("00112233445566778899aabbccddeeff")
         packet, client_uplink, client_downlink = make_client_material(secret)
