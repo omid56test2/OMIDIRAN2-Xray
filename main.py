@@ -3123,8 +3123,8 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
     webproxy_users = []
     for user_id, assignment in webproxy_assignments.items():
         group_profiles = [
-            user for uid, user in LINKS.items()
-            if str(user.get("user_group_id") or uid) == str(user_id)
+            user for user in user_snapshot
+            if str(user.get("user_group_id") or user.get("uuid") or "") == str(user_id)
         ]
         if not group_profiles:
             continue
@@ -3268,7 +3268,7 @@ async def list_users(request: Request, _=Depends(require_auth)):
             profile["user_connected_ips"] = len(connected_user_ips)
             profile["user_profile_count"] = len(profiles)
             profile["user_sub_token"] = str(first.get("sub_token") or "")
-            profile["webproxy_assigned"] = item["user_id"] in webproxy_assigned_groups
+            profile["webproxy_assigned"] = str(profile.get("user_id") or "") in webproxy_assigned_groups
     group_count = len(grouped_profiles)
     return {"users": users, "count": group_count, "profiles_count": len(users)}
 
@@ -3522,6 +3522,50 @@ async def remove_user_inbound(user_id: str, inbound_id: str, _=Depends(require_a
     for uid in matches:
         await remove_link(uid)
     return {"ok": True, "user_id": user_id, "removed_inbound": inbound_id}
+
+
+@app.post("/api/users/{user_id}/webproxy")
+async def assign_user_webproxy(user_id: str, _=Depends(require_auth)):
+    await _set_user_webproxy_assignment(user_id, True)
+    return {"ok": True, "assigned": True, "user_id": user_id}
+
+
+@app.delete("/api/users/{user_id}/webproxy")
+async def remove_user_webproxy(user_id: str, _=Depends(require_auth)):
+    await _set_user_webproxy_assignment(user_id, False)
+    return {"ok": True, "assigned": False, "user_id": user_id}
+
+
+@app.get("/api/users/{user_id}/webproxy")
+async def get_user_webproxy(user_id: str, _=Depends(require_auth)):
+    async with LINKS_LOCK:
+        user_profiles = [
+            dict(link) for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ]
+    if not user_profiles:
+        raise HTTPException(status_code=404, detail="User not found.")
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        assignment = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Telegram Web Proxy is not assigned to this User.")
+    async with INBOUNDS_LOCK:
+        inbound_enabled = bool((INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True))
+    if not inbound_enabled or not webproxy_runtime_configured() or not await webproxy_runtime_ready():
+        raise HTTPException(status_code=503, detail="Telegram Web Proxy is disabled or not ready.")
+    if not any(is_link_allowed(link) for link in user_profiles):
+        raise HTTPException(status_code=403, detail="This User account is inactive or expired.")
+    hostname = webproxy_public_hostname()
+    link = build_webproxy_link(hostname, str(assignment.get("secret") or ""))
+    return {
+        "ok": True,
+        "protocol": "Telegram Web Proxy",
+        "transport": "TLS + WebSocket",
+        "domain": hostname,
+        "public_port": 443,
+        "bridge_url": f"https://{hostname}/",
+        "link": link,
+    }
 
 
 @app.patch("/api/users/{user_id}")
