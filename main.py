@@ -2251,6 +2251,11 @@ async def create_user(request: Request, _=Depends(require_auth)):
     label = str(body.get("email") or body.get("name") or "").strip()[:60]
     if not label:
         label = "user-" + secrets.token_hex(4)
+    sub_token_raw = str(body.get("sub_token") or "").strip()
+    token_ok, token_result = normalize_sub_token(sub_token_raw)
+    if not token_ok:
+        raise HTTPException(status_code=400, detail=token_result)
+    sub_token = token_result
 
     try:
         uid, link = await make_link(
@@ -2265,6 +2270,7 @@ async def create_user(request: Request, _=Depends(require_auth)):
             port=int(selected_inbound.get("port") or DEFAULT_PORT),
             ip_limit=ip_limit,
             speed_limit_bytes=speed_limit_bytes,
+            sub_token=sub_token,
             inbound_id=inbound_id,
         )
     except ValueError as exc:
