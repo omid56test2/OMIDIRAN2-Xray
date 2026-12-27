@@ -2171,24 +2171,13 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         sync_profile_ids = list(group_profiles) or [uid]
         # Protocol/transport and listener-level TLS options belong to the
         # selected inbound. Users may only change their own quotas and limits.
-        if link.get("inbound_id"):
-            if "protocol" in body and normalize_protocol(body.get("protocol")) != normalize_protocol(link.get("protocol")):
-                raise HTTPException(status_code=400, detail="Change protocol / transport from the Inbound editor.")
-            if "port" in body:
-                try:
-                    requested_port = int(body.get("port") or DEFAULT_PORT)
-                except (TypeError, ValueError):
-                    requested_port = DEFAULT_PORT
-                if requested_port != int(link.get("port") or DEFAULT_PORT):
-                    raise HTTPException(status_code=400, detail="Change the public port from the Inbound editor.")
-            if "fingerprint" in body:
-                requested_fp = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
-                if requested_fp != str(link.get("fingerprint") or DEFAULT_FINGERPRINT):
-                    raise HTTPException(status_code=400, detail="Change the fingerprint from the Inbound editor.")
-            if "alpn" in body:
-                requested_alpn = str(body.get("alpn") or "").strip()[:100]
-                if requested_alpn != str(link.get("alpn") or ""):
-                    raise HTTPException(status_code=400, detail="Change ALPN from the Inbound editor.")
+        if link.get("inbound_id") and any(
+            key in body for key in ("protocol", "port", "fingerprint", "alpn")
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Protocol, transport, public port, fingerprint and ALPN are fixed by the selected Inbound.",
+            )
         if "active" in body:
             link["active"] = bool(body["active"])
             log_activity("link", f'Config "{label}" {"enabled" if link["active"] else "disabled"}', "ok" if link["active"] else "warn")
@@ -2900,7 +2889,9 @@ async def public_sub_data(uuid_key: str, request: Request):
             "limit_bytes": link.get("limit_bytes", 0),
             "limit_fmt": "∞" if link.get("limit_bytes", 0) == 0 else fmt_bytes(link["limit_bytes"]),
             "expires_at": link.get("expires_at"),
-            "vless_link": vless_link_for_link(link, lid, host),
+            "custom_uid": link.get("custom_uid", ""),
+            "client_link": vless_link_for_link(link, lid, host),
+            "vless_link": vless_link_for_link(link, lid, host),  # backwards-compatible alias
             "sub_url": f"https://{host}/sub/{lid}",
             "connections": conn_count,
             "ip_limit": link.get("ip_limit", 0),
@@ -3062,7 +3053,9 @@ async def public_single_data(uuid: str, request: Request):
         "down_fmt": fmt_bytes(down_bytes),
         "expires_at": link.get("expires_at"),
         "last_online": last_online,
-        "vless_link": vless_link_for_link(link, uuid, host),
+        "custom_uid": link.get("custom_uid", ""),
+        "client_link": vless_link_for_link(link, uuid, host),
+        "vless_link": vless_link_for_link(link, uuid, host),  # backwards-compatible alias
         "sub_url": f"https://{host}/sub/{sub_slug}",
         "connections": conn_count,
         "ip_limit": link.get("ip_limit", 0),
