@@ -741,24 +741,24 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
         async with WEBPROXY_ASSIGNMENTS_LOCK:
             original_assignment = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
             if assigned:
-                if original_assignment.get("secret"):
+                if original_assignment.get("secret") and not WEBPROXY_RUNTIME_DIRTY:
                     return
-                next_assignment = {
+                next_assignment = original_assignment or {
                     "secret": secrets.token_hex(16),
                     "label": str(user_links[0].get("label") or "User")[:60],
                     "assigned_at": datetime.now().astimezone().isoformat(),
                 }
                 WEBPROXY_ASSIGNMENTS[user_id] = next_assignment
             else:
-                if not original_assignment:
+                if not original_assignment and not WEBPROXY_RUNTIME_DIRTY:
                     return
                 WEBPROXY_ASSIGNMENTS.pop(user_id, None)
 
         try:
-            await save_state()
-            # This call waits for the relay/MTProxy children to acknowledge
-            # the exact profile set before the API reports success.
+            # Apply the profile set first; persist the assignment only after
+            # both the Relay and MTProxy children acknowledge the reload.
             await sync_webproxy_profile_file(reload_runtime=True)
+            await save_state()
         except Exception as exc:
             # Restore the actual pre-operation state. Keep this snapshot
             # separate from the newly generated assignment so failed creates
@@ -768,7 +768,11 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
                     WEBPROXY_ASSIGNMENTS[user_id] = original_assignment
                 else:
                     WEBPROXY_ASSIGNMENTS.pop(user_id, None)
-            await save_state()
+            try:
+                # Restore durable state and the previous runtime profile set.
+                await save_state()
+            except Exception:
+                logger.exception("Could not persist the Telegram WEB Proxy assignment rollback.")
             try:
                 # The profile file may already contain the failed desired
                 # state. WEBPROXY_RUNTIME_DIRTY forces a real runtime reload
