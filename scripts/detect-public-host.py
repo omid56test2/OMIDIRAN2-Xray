@@ -45,6 +45,7 @@ def normalize_hostname(value: str | None) -> str:
 def detect_public_hostname() -> str:
     # Explicit override first; otherwise use values injected by the host.
     candidates = (
+        os.environ.get("PUBLIC_HOSTNAME"),
         os.environ.get("WEBPROXY_PUBLIC_HOSTNAME"),
         os.environ.get("ALTARE_PUBLIC_DOMAIN"),
         os.environ.get("ALTARE_URL"),
