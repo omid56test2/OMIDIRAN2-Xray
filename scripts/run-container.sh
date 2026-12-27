@@ -35,12 +35,11 @@ if ! PUBLIC_HOST="$(python3 /app/scripts/detect-public-host.py)"; then
 fi
 export WEBPROXY_PUBLIC_HOSTNAME="$PUBLIC_HOST"
 
-PUBLIC_PORT="${PORT:-8000}"
-APP_PORT="${WEBPROXY_APP_PORT:-8100}"
-RELAY_PORT="${WEBPROXY_RELAY_PORT:-8080}"
-ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-8081}"
-BACKEND_PORT="${WEBPROXY_BACKEND_PORT:-2398}"
-STATS_PORT="${WEBPROXY_STATS_PORT:-8888}"
+source /app/scripts/resolve-webproxy-ports.sh
+resolve_webproxy_ports || fail "could not allocate distinct public and internal service ports."
+printf 'WEBPROXY ports: public=%s app=%s relay=%s admin=%s mtproxy=%s stats=%s\\n' \
+  "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" "$ADMIN_PORT" "$BACKEND_PORT" "$STATS_PORT"
+
 MAX_PROFILES="${WEBPROXY_MAX_PROFILES:-32}"
 CARRIER_MODE="${WEBPROXY_CARRIER_MODE:-websocket}"
 BASE_PATH="${WEBPROXY_BASE_PATH:-}"
@@ -53,23 +52,11 @@ TOKEN_KEY="$WEBPROXY_DIR/token.key"
 PROXY_SECRET_FILE="$WEBPROXY_DIR/proxy-secret"
 PROXY_CONFIG_FILE="$WEBPROXY_DIR/proxy-multi.conf"
 
-for port in "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" "$ADMIN_PORT" "$BACKEND_PORT" "$STATS_PORT"; do
-  [[ "$port" =~ ^[0-9]+$ ]] || fail "all service ports must be numeric."
-  (( port >= 1 && port <= 65535 )) || fail "service ports must be between 1 and 65535."
-done
 [[ "$MAX_PROFILES" =~ ^[0-9]+$ ]] && (( MAX_PROFILES >= 1 && MAX_PROFILES <= 4096 )) || fail "WEBPROXY_MAX_PROFILES must be between 1 and 4096."
 case "$CARRIER_MODE" in
   https|https-lanes|websocket|websocket-lanes) ;;
   *) fail "WEBPROXY_CARRIER_MODE must be https, https-lanes, websocket, or websocket-lanes." ;;
 esac
-
-declare -A used_ports=()
-for entry in "public:$PUBLIC_PORT" "app:$APP_PORT" "relay:$RELAY_PORT" "admin:$ADMIN_PORT" "mtproxy:$BACKEND_PORT" "stats:$STATS_PORT"; do
-  name="${entry%%:*}"
-  value="${entry##*:}"
-  [[ -z "${used_ports[$value]:-}" ]] || fail "port $value is assigned to both $name and ${used_ports[$value]}."
-  used_ports[$value]="$name"
-done
 
 umask 077
 mkdir -p "$WEBPROXY_DIR" /run/nginx
