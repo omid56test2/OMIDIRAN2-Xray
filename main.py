@@ -644,7 +644,7 @@ def _native_twp_account(user_id: str, uplink: int, downlink: int, session_token:
             pass
 
 
-async async def _native_twp_throttle(user_id: str, amount: int) -> None:
+async def _native_twp_throttle(user_id: str, amount: int) -> None:
     """Apply the same logical-user Token Bucket used by the Xray WS relays."""
     if amount <= 0:
         return
@@ -661,7 +661,7 @@ async async def _native_twp_throttle(user_id: str, amount: int) -> None:
     await throttle_user_bytes(profile_id, amount)
 
 
-def _native_twp_session_sweeper() -> None:
+async def _native_twp_session_sweeper() -> None:
     """Expire abandoned sessions and promptly revoke sessions after account changes."""
     registry = _native_twp_registry()
     while True:
