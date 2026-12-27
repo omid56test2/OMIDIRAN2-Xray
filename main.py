@@ -804,6 +804,20 @@ def get_scheme(request: Request | None = None) -> str:
             return proto.split(",")[0].strip()
     return "https"  # Production fallback
 
+def get_public_origin(request: Request | None = None) -> str:
+    """Return the browser-visible origin, retaining a local/nonstandard port."""
+    scheme = get_scheme(request)
+    if request is not None:
+        forwarded_host = request.headers.get("x-forwarded-host")
+        raw_host = forwarded_host or request.headers.get("host")
+        if raw_host:
+            host = raw_host.split(",", 1)[0].strip()
+        else:
+            host = get_host(request)
+    else:
+        host = get_host()
+    return f"{scheme}://{host}"
+
 def generate_uuid() -> str:
     h = secrets.token_hex(16)
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
@@ -2188,13 +2202,14 @@ async def create_link(request: Request, _=Depends(require_auth)):
         "expired": False,
         "client_link": client_link,
         "vless_link": client_link,
-        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+        "sub_url": f"{get_public_origin(request)}/sub/{sub_slug}",
     }
 
 @app.get("/api/links")
 async def list_links(request: Request, _=Depends(require_auth)):
     host = get_host(request)
     scheme = get_scheme(request)
+    public_origin = get_public_origin(request)
     async with LINKS_LOCK:
         snap = dict(LINKS)
     result = []
@@ -2209,7 +2224,7 @@ async def list_links(request: Request, _=Depends(require_auth)):
             "expired": is_link_expired(d),
             "client_link": vless_link_for_link(d, uid, host),
             "vless_link": vless_link_for_link(d, uid, host),  # backwards-compatible alias
-            "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+            "sub_url": f"{public_origin}/sub/{sub_slug}",
             "connected_ips": len(unique_ips_for_uuid(uid)),
         })
     result.sort(key=lambda x: x["created_at"], reverse=True)
@@ -2533,10 +2548,11 @@ async def _load_selected_builtin_inbounds(inbound_ids: list[str]) -> list[dict]:
     return selected
 
 
-def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme: str) -> dict:
+def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme: str, public_origin: str | None = None) -> dict:
     token = (link.get("sub_token") or "").strip()
     group_id = str(link.get("user_group_id") or uid)
     sub_slug = token or group_id
+    url_origin = public_origin or f"{scheme}://{host}"
     return {
         **link,
         "uuid": uid,
@@ -2550,7 +2566,7 @@ def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme:
         "inbound": dict(inbound) if inbound else None,
         "client_link": vless_link_for_link(link, uid, host),
         "vless_link": vless_link_for_link(link, uid, host),  # backwards-compatible alias
-        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+        "sub_url": f"{url_origin}/sub/{sub_slug}",
     }
 
 
@@ -2624,7 +2640,7 @@ async def create_user(request: Request, _=Depends(require_auth)):
                 custom_uid=custom_uid,
             )
             created_ids.append(uid)
-            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme))
+            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme, get_public_origin(request)))
     except Exception as exc:
         for created_id in created_ids:
             await remove_link(created_id)
@@ -2690,7 +2706,7 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
                 custom_uid=base.get("custom_uid") or "",
             )
             created_ids.append(uid)
-            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme))
+            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme, get_public_origin(request)))
     except Exception as exc:
         for created_id in created_ids:
             await remove_link(created_id)
@@ -2978,6 +2994,7 @@ async def public_sub_data(uuid_key: str, request: Request):
     if user_origin and user_profiles:
         host = get_host(request)
         scheme = get_scheme(request)
+        public_origin = get_public_origin(request)
         profile_ids = {profile_id for profile_id, _ in user_profiles}
         account_used = logical_user_used_bytes(user_origin)
         account_limit = int(user_origin.get("limit_bytes", 0) or 0)
@@ -3024,7 +3041,7 @@ async def public_sub_data(uuid_key: str, request: Request):
                 "custom_uid": profile.get("custom_uid", ""),
                 "client_link": client_link,
                 "vless_link": client_link,
-                "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+                "sub_url": f"{public_origin}/sub/{sub_slug}",
                 "connections": len(profile_connections),
                 "ip_limit": profile.get("ip_limit", 0),
                 "speed_limit_bytes": profile.get("speed_limit_bytes", 0),
@@ -3036,7 +3053,7 @@ async def public_sub_data(uuid_key: str, request: Request):
             "shared_user": True,
             "name": account_label,
             "desc": account_note,
-            "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+            "sub_url": f"{public_origin}/sub/{sub_slug}",
             "active_connections": active_connections,
             "active_ips": len(active_ips),
             "active_profiles": active_profiles,
@@ -3094,7 +3111,7 @@ async def public_sub_data(uuid_key: str, request: Request):
             "custom_uid": link.get("custom_uid", ""),
             "client_link": vless_link_for_link(link, lid, host),
             "vless_link": vless_link_for_link(link, lid, host),
-            "sub_url": f"{get_scheme(request)}://{host}/sub/{lid}",
+            "sub_url": f"{get_public_origin(request)}/sub/{lid}",
             "connections": conn_count,
             "ip_limit": link.get("ip_limit", 0),
             "speed_limit_bytes": link.get("speed_limit_bytes", 0),
@@ -3106,7 +3123,7 @@ async def public_sub_data(uuid_key: str, request: Request):
         "shared_user": False,
         "name": sub["name"],
         "desc": sub.get("desc", ""),
-        "sub_url": f"{get_scheme(request)}://{host}/sub-group/{uuid_key}",
+        "sub_url": f"{get_public_origin(request)}/sub-group/{uuid_key}",
         "active_connections": active_conns,
         "total_used_fmt": fmt_bytes(total_used),
         "links": links_out,
