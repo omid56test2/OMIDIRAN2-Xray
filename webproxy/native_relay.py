@@ -349,6 +349,7 @@ class RelaySession:
         self.backend_host = backend_host
         self.backend_port = int(backend_port)
         self.on_bytes = on_bytes
+        self.is_authorized = is_authorized
         self.created_at = time.time()
         self.last_activity = self.created_at
         self.expires_at = self.created_at + SESSION_TTL_SECONDS
@@ -378,6 +379,9 @@ class RelaySession:
         if self.closed:
             return
         self.touch()
+        if self.is_authorized is not None and not self.is_authorized(self.user_id):
+            await self.shutdown("authorization_revoked")
+            return
         try:
             frames = parse_frames(batch)
         except RelayProtocolError:
@@ -470,6 +474,9 @@ class RelaySession:
     async def _drain_uplink(self, stream: StreamState) -> None:
         try:
             while not self.closed and not stream.closed:
+                if self.is_authorized is not None and not self.is_authorized(self.user_id):
+                    await self.shutdown("authorization_revoked")
+                    return
                 if not stream.queue:
                     stream.drain_event.clear()
                     await stream.drain_event.wait()
@@ -540,6 +547,9 @@ class RelaySession:
     async def _read_backend(self, stream: StreamState) -> None:
         try:
             while not self.closed and not stream.closed:
+                if self.is_authorized is not None and not self.is_authorized(self.user_id):
+                    await self.shutdown("authorization_revoked")
+                    return
                 if stream.reader is None or stream.writer is None:
                     break
                 while stream.send_credit <= 0 and not stream.closed and not self.closed:
@@ -660,11 +670,12 @@ class SessionRegistry:
         backend_host: str,
         backend_port: int,
         on_bytes: BytesCallback | None = None,
+        is_authorized: Callable[[str], bool] | None = None,
     ) -> RelaySession:
         token = create_session_token(self.signing_key(), host)
         session = RelaySession(
             token, user_id, user_secret, backend_secret, backend_host, backend_port,
-            on_bytes=on_bytes,
+            on_bytes=on_bytes, is_authorized=is_authorized,
         )
         async with self._lock:
             self._sessions[token] = session
@@ -714,6 +725,10 @@ class SessionRegistry:
     async def count(self) -> int:
         async with self._lock:
             return len(self._sessions)
+
+    async def users(self) -> set[str]:
+        async with self._lock:
+            return {session.user_id for session in self._sessions.values()}
 
 
 BRIDGE_HTML = r"""<!doctype html>
