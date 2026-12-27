@@ -69,7 +69,7 @@ chmod 700 "$WEBPROXY_DIR"
 SUPERVISOR_PID_FILE="$WEBPROXY_DIR/supervisor.pid"
 RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"
 RELOAD_STATUS_FILE="$WEBPROXY_DIR/reload.status"
-printf '%s\n' "$" > "$SUPERVISOR_PID_FILE"
+printf '%s\n' "$$" > "$SUPERVISOR_PID_FILE"
 chmod 600 "$SUPERVISOR_PID_FILE"
 
 # Create a bootstrap profile on the first run. Later panel releases will
