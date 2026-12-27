@@ -44,7 +44,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("go test ./...", self.dockerfile)
 
     def test_private_backends_and_panel_upstream_use_loopback_only(self):
-        self.assertIn('APP_PORT="${WEBPROXY_APP_PORT:-8100}"', self.script)
+        self.assertIn('f"http://127.0.0.1:{os.environ[\'WEBPROXY_APP_PORT\']}"', self.script)
         self.assertIn('RELAY_PORT="${WEBPROXY_RELAY_PORT:-18080}"', self.script)
         self.assertIn('ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-18081}"', self.script)
         self.assertIn('BACKEND_PORT="${WEBPROXY_BACKEND_PORT:-2398}"', self.script)
