@@ -1096,11 +1096,6 @@ __DASHBOARD_CSS__
             <span class="pw-req" id="req-num"><i class="ti ti-circle-dashed"></i> Contains a number</span>
             <span class="pw-req" id="req-case"><i class="ti ti-circle-dashed"></i> Contains a letter</span>
           </div>
-          <div class="pw-field" style="margin-bottom:5px">
-            <label for="cp-confirm-password">CONFIRM NEW PASSWORD</label>
-            <input class="pw-input" type="password" id="cp-confirm-password" placeholder="Re-enter the new password" autocomplete="new-password">
-            <button class="pw-eye" type="button" onclick="togglePwField('cp-confirm-password',this)" aria-label="Show password confirmation"><i class="ti ti-eye"></i></button>
-          </div>
         </section>
 
         <div class="cl admin-credential-note"><i class="ti ti-shield-check"></i><span>Saving updates both credentials. Other signed-in sessions will be invalidated; this browser stays signed in.</span></div>
@@ -2500,7 +2495,6 @@ async function changeCredentials(){
   const currentPassword=document.getElementById('cp-current-password').value;
   const newUser=document.getElementById('cp-new-user').value.trim();
   const newPassword=document.getElementById('cp-new-password').value;
-  const confirmPassword=document.getElementById('cp-confirm-password').value;
   const submit=document.getElementById('cp-save');
   if(!currentUser){toast('Enter your current username','err');return}
   if(!currentPassword){toast('Enter your current password','err');return}
@@ -2509,7 +2503,6 @@ async function changeCredentials(){
   if(/\s/.test(newUser)){toast('Username cannot contain spaces','err');return}
   if(newPassword.length<8){toast('New password must be at least 8 characters','err');return}
   if(!/[A-Za-z]/.test(newPassword)||!/[0-9]/.test(newPassword)){toast('New password must contain a letter and a number','err');return}
-  if(newPassword!==confirmPassword){toast('New passwords do not match','err');return}
   if(submit)submit.disabled=true;
   try{
     const r=await authF('/api/change-credentials',{
@@ -2525,7 +2518,7 @@ async function changeCredentials(){
     if(!r.ok)throw new Error(d.detail||'Credential update failed');
     toast('Admin credentials updated ✓','ok');
     document.getElementById('cp-current-user').value=d.username||newUser;
-    ['cp-current-password','cp-new-user','cp-new-password','cp-confirm-password'].forEach(id=>{
+    ['cp-current-password','cp-new-user','cp-new-password'].forEach(id=>{
       const field=document.getElementById(id);if(field)field.value='';
     });
     checkPwStrength('');
