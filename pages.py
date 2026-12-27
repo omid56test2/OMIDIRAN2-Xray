@@ -1911,14 +1911,14 @@ async function createLink(){
     document.getElementById('nl-speed').value='0';
     document.getElementById('nl-speed-unit').value='MBIT';
     const defaultPresets=[
-      ['#quota-chips','1 GB'],
-      ['#exp-chips','30 days'],
-      ['#iplimit-chips','Unlimited'],
-      ['#speed-chips','Unlimited']
+      ['#quota-chips','setQuota(1'],
+      ['#exp-chips','setExpiry(30'],
+      ['#iplimit-chips','setIpLimit(0'],
+      ['#speed-chips','setSpeedLimit(0']
     ];
-    defaultPresets.forEach(([selector,label])=>{
+    defaultPresets.forEach(([selector,handler])=>{
       document.querySelectorAll(selector+' .chip').forEach(chip=>{
-        chip.classList.toggle('active',chip.textContent.trim()===label);
+        chip.classList.toggle('active',(chip.getAttribute('onclick')||'').includes(handler));
       });
     });
     toast('User created with '+(d.profile_count||inbound_ids.length)+' Inbound profile(s) ✓','ok');
