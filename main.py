@@ -1362,34 +1362,11 @@ async def subscription_single(uuid: str, request: Request):
     ]
     label = str(origin.get("label") or "User")
 
-    # One subscription endpoint returns all active protocol profiles for the User.
+    # Browser → restore the original OMID public subscription application.
+    # VPN clients continue below to receive the Base64 subscription payload.
     if is_browser_request(request):
-        from html import escape as html_escape
-        rows = "".join(
-            "<li><strong>" + html_escape(str(profile.get("protocol") or "")) +
-            "</strong><span>" + html_escape(str(profile.get("inbound_id") or "").replace("builtin-", "")) +
-            "</span></li>"
-            for _, profile in active_profiles
-        )
-        html = (
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<title>" + html_escape(label) + " · Subscription</title>"
-            "<style>body{margin:0;background:#0b1220;color:#e8f0ff;font:15px system-ui;"
-            "display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box}"
-            "main{width:min(560px,100%);background:#121d30;border:1px solid #263753;"
-            "border-radius:20px;padding:24px;box-sizing:border-box}h1{font-size:21px;margin:0 0 8px}"
-            "p{color:#a7b8d3;line-height:1.7}ul{list-style:none;padding:0;display:grid;gap:8px}"
-            "li{display:flex;justify-content:space-between;gap:12px;padding:12px;"
-            "border:1px solid #263753;border-radius:12px}li span{color:#8fa4c4}"
-            "code{display:block;overflow-wrap:anywhere;background:#0b1220;padding:12px;"
-            "border-radius:10px;color:#7dc7ff}</style><main><h1>" + html_escape(label) +
-            "</h1><p>This subscription contains " + str(len(active_profiles)) +
-            " active protocol profile(s). Add this URL to your VPN client to receive all of them.</p>"
-            "<ul>" + rows + "</ul><code>" + html_escape(str(request.url)) +
-            "</code></main></html>"
-        )
-        return HTMLResponse(content=html)
+        from public_page import get_public_page_html
+        return HTMLResponse(content=get_public_page_html(uuid))
 
     content = base64.b64encode("\n".join(lines).encode()).decode()
     return Response(
@@ -2984,6 +2961,99 @@ async def public_sub_page(uuid_key: str, request: Request):
 
 @app.get("/api/public/sub/{uuid_key}")
 async def public_sub_data(uuid_key: str, request: Request):
+    # New logical User subscriptions take priority. The key can be the shared
+    # Sub Token or (when no custom token is set) the logical user_group_id.
+    async with LINKS_LOCK:
+        user_uid, user_origin = find_link_by_key(uuid_key)
+        if user_origin:
+            user_group_id = str(user_origin.get("user_group_id") or user_uid)
+            user_profiles = [
+                (profile_id, dict(profile))
+                for profile_id, profile in LINKS.items()
+                if str(profile.get("user_group_id") or profile_id) == user_group_id
+            ]
+        else:
+            user_profiles = []
+
+    if user_origin and user_profiles:
+        host = get_host(request)
+        scheme = get_scheme(request)
+        profile_ids = {profile_id for profile_id, _ in user_profiles}
+        account_used = logical_user_used_bytes(user_origin)
+        account_limit = int(user_origin.get("limit_bytes", 0) or 0)
+        account_expiry = user_origin.get("expires_at")
+        account_label = str(user_origin.get("label") or user_origin.get("email") or "User")
+        account_note = str(user_origin.get("note") or "")
+        sub_slug = (str(user_origin.get("sub_token") or "").strip()
+                    or str(user_origin.get("user_group_id") or user_uid))
+        active_connections = 0
+        active_ips = set()
+        links_out = []
+
+        for profile_id, profile in user_profiles:
+            allowed = is_link_allowed(profile)
+            profile_connections = [
+                connection for connection in connections.values()
+                if str(connection.get("uuid") or "") == profile_id
+            ]
+            active_connections += len(profile_connections)
+            active_ips.update(
+                str(connection.get("ip"))
+                for connection in profile_connections
+                if connection.get("ip")
+            )
+            inbound_id = str(profile.get("inbound_id") or "")
+            inbound = INBOUNDS.get(inbound_id) or {}
+            inbound_name = str(inbound.get("remark") or inbound.get("name") or inbound_id or profile.get("protocol") or "Inbound")
+            used = max(0, int(profile.get("used_bytes", 0) or 0))
+            proto = profile.get("protocol", DEFAULT_PROTOCOL)
+            client_link = vless_link_for_link(profile, profile_id, host)
+            links_out.append({
+                "uuid": profile_id,
+                "label": inbound_name,
+                "inbound_name": inbound_name,
+                "active": allowed,
+                "protocol": proto,
+                "used_bytes": used,
+                "used_fmt": fmt_bytes(used),
+                # A logical User owns one quota. The public page reads the
+                # aggregate quota from the account-level fields below.
+                "limit_bytes": account_limit,
+                "limit_fmt": "∞" if account_limit == 0 else fmt_bytes(account_limit),
+                "expires_at": profile.get("expires_at"),
+                "custom_uid": profile.get("custom_uid", ""),
+                "client_link": client_link,
+                "vless_link": client_link,
+                "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+                "connections": len(profile_connections),
+                "ip_limit": profile.get("ip_limit", 0),
+                "speed_limit_bytes": profile.get("speed_limit_bytes", 0),
+            })
+
+        active_profiles = sum(1 for profile_id, profile in user_profiles if is_link_allowed(profile))
+        return {
+            "locked": False,
+            "shared_user": True,
+            "name": account_label,
+            "desc": account_note,
+            "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+            "active_connections": active_connections,
+            "active_ips": len(active_ips),
+            "active_profiles": active_profiles,
+            "profile_count": len(user_profiles),
+            "used_bytes": account_used,
+            "total_used_fmt": fmt_bytes(account_used),
+            "limit_bytes": account_limit,
+            "limit_fmt": "∞" if account_limit == 0 else fmt_bytes(account_limit),
+            "remaining_bytes": max(0, account_limit - account_used) if account_limit > 0 else 0,
+            "expires_at": account_expiry,
+            "ip_limit": int(user_origin.get("ip_limit", 0) or 0),
+            "speed_limit_bytes": int(user_origin.get("speed_limit_bytes", 0) or 0),
+            "custom_uid": str(user_origin.get("custom_uid") or ""),
+            "links": links_out,
+        }
+
+    # Legacy subscription groups remain supported for existing public URLs.
     async with SUBS_LOCK:
         sub_entry = next(((sid, s) for sid, s in SUBS.items() if s.get("uuid_key") == uuid_key), None)
     if not sub_entry:
@@ -3023,8 +3093,8 @@ async def public_sub_data(uuid_key: str, request: Request):
             "expires_at": link.get("expires_at"),
             "custom_uid": link.get("custom_uid", ""),
             "client_link": vless_link_for_link(link, lid, host),
-            "vless_link": vless_link_for_link(link, lid, host),  # backwards-compatible alias
-            "sub_url": f"https://{host}/sub/{lid}",
+            "vless_link": vless_link_for_link(link, lid, host),
+            "sub_url": f"{get_scheme(request)}://{host}/sub/{lid}",
             "connections": conn_count,
             "ip_limit": link.get("ip_limit", 0),
             "speed_limit_bytes": link.get("speed_limit_bytes", 0),
@@ -3033,9 +3103,10 @@ async def public_sub_data(uuid_key: str, request: Request):
     total_used = sum(l["used_bytes"] for l in links_out)
     return {
         "locked": False,
+        "shared_user": False,
         "name": sub["name"],
         "desc": sub.get("desc", ""),
-        "sub_url": f"https://{host}/sub-group/{uuid_key}",
+        "sub_url": f"{get_scheme(request)}://{host}/sub-group/{uuid_key}",
         "active_connections": active_conns,
         "total_used_fmt": fmt_bytes(total_used),
         "links": links_out,
