@@ -492,7 +492,7 @@ __DASHBOARD_CSS__
     <div class="telemetry-head"><span>CORE TELEMETRY</span><span class="telemetry-led"></span></div>
     <div class="telemetry-grid">
       <div><span>NODE</span><b>OMID-01</b></div>
-      <div><span>ENGINE</span><b>VLESS / XHTTP</b></div>
+      <div><span>ENGINE</span><b>Xray Core · 4 WS profiles</b></div>
     </div>
   </div>
   <div class="nav-wrap">
@@ -536,9 +536,9 @@ __DASHBOARD_CSS__
   </div>
   <div class="tabpane on" data-tabgroup="ov" data-tab="main">
   <div class="metrics">
-    <div class="metric"><div class="m-icon"><i class="ti ti-plug-connected"></i></div><div class="m-label">Active Connections</div><div class="m-val" id="m-conns">—</div><div class="m-sub"><span class="dot dg pulse"></span> WebSocket / XHTTP Live</div></div>
+    <div class="metric"><div class="m-icon"><i class="ti ti-plug-connected"></i></div><div class="m-label">Active Connections</div><div class="m-val" id="m-conns">—</div><div class="m-sub"><span class="dot dg pulse"></span> WebSocket Live · legacy XHTTP retained</div></div>
     <div class="metric"><div class="m-icon"><i class="ti ti-transfer"></i></div><div class="m-label">Total Traffic</div><div class="m-val" id="m-traffic">—<span class="m-unit">MB</span></div><div class="m-sub">Since startup</div></div>
-    <div class="metric suc"><div class="m-icon suc"><i class="ti ti-link"></i></div><div class="m-label">Active Configs</div><div class="m-val" id="m-alinks">—</div><div class="m-sub" id="m-lsub">of total</div></div>
+    <div class="metric suc"><div class="m-icon suc"><i class="ti ti-link"></i></div><div class="m-label">Active User Profiles</div><div class="m-val" id="m-alinks">—</div><div class="m-sub" id="m-lsub">of total</div></div>
     <div class="metric pur"><div class="m-icon pur"><i class="ti ti-folders"></i></div><div class="m-label">Subscription Groups</div><div class="m-val" id="m-subs">—</div><div class="m-sub">Active</div></div>
   </div>
   <div class="card sys-card" id="sys-card">
@@ -552,13 +552,13 @@ __DASHBOARD_CSS__
   </div>
   <div class="vless-box">
     <div class="vl-header">
-      <div class="vl-title"><i class="ti ti-link"></i> Default Link (Unlimited)</div>
+      <div class="vl-title"><i class="ti ti-link"></i> Default Client Link (Unlimited)</div>
       <span class="badge bg-blue"><span class="dot db"></span> TLS 443 · WS</span>
     </div>
-    <div class="vl-code" id="vless-main">Loading...</div>
+    <div class="vl-code" id="default-client-main">Loading...</div>
     <div class="vl-actions">
-      <button class="btn btn-p" onclick="cpText('vless-main')"><i class="ti ti-copy"></i> Copy</button>
-      <button class="btn btn-g" onclick="qrFor('vless-main')"><i class="ti ti-qrcode"></i> QR</button>
+      <button class="btn btn-p" onclick="cpText('default-client-main')"><i class="ti ti-copy"></i> Copy</button>
+      <button class="btn btn-g" onclick="qrFor('default-client-main')"><i class="ti ti-qrcode"></i> QR</button>
       <button class="btn btn-o" onclick="navTo('users')"><i class="ti ti-link-plus"></i> Limited Config</button>
       <button class="btn btn-pur" onclick="navTo('subgroups')"><i class="ti ti-folders"></i> Groups</button>
     </div>
@@ -570,9 +570,9 @@ __DASHBOARD_CSS__
   <div class="g2">
     <div class="card">
       <div class="card-title"><i class="ti ti-activity"></i> Service Status</div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-shield-check"></i> UUID Auth</span><span class="sr-v" style="color:var(--green-t)">● Active · strict</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-circle-check"></i> VLESS / WS Tunnel</span><span class="sr-v" style="color:var(--green-t)">● Active</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-bolt"></i> Siz10a XHTTP Ultra</span><span class="sr-v" style="color:var(--green-t)">● Active · 3 modes</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-shield-check"></i> Per-user Protocol Credentials</span><span class="sr-v" style="color:var(--green-t)">● Active · strict</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-circle-check"></i> WebSocket Inbound Relays</span><span class="sr-v" style="color:var(--green-t)">● Active · 4 protocols</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-bolt"></i> Legacy XHTTP Compatibility</span><span class="sr-v" style="color:var(--green-t)">● Retained for old profiles</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-folders"></i> Sub Groups</span><span class="sr-v" style="color:var(--green-t)">● Active v9</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-rss"></i> Subscription API</span><span class="sr-v" style="color:var(--green-t)">● Active</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-clock"></i> Uptime</span><span class="sr-v" id="uptime-inline">—</span></div>
@@ -995,7 +995,7 @@ __DASHBOARD_CSS__
       <div class="card-title"><i class="ti ti-lock"></i> Encryption</div>
       <div class="sr"><span class="sr-k"><i class="ti ti-certificate"></i> TLS/HTTPS</span><span class="sr-v" style="color:var(--green-t)">● Active (443)</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-fingerprint"></i> Fingerprint</span><span class="sr-v">Chrome Spoof</span></div>
-      <div class="sr"><span class="sr-k"><i class="ti ti-network"></i> Protocols</span><span class="sr-v">VLESS/WS + XHTTP Ultra</span></div>
+      <div class="sr"><span class="sr-k"><i class="ti ti-network"></i> New Protocols</span><span class="sr-v">VLESS · VMess · Trojan · Shadowsocks / WS</span></div><div class="sr"><span class="sr-k"><i class="ti ti-history"></i> Legacy Transport</span><span class="sr-v">Existing XHTTP records only</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-key"></i> Password hash</span><span class="sr-v">SHA-256+Salt</span></div>
       <div class="sr"><span class="sr-k"><i class="ti ti-cookie"></i> Session</span><span class="sr-v">HttpOnly · 7 days</span></div>
     </div>
@@ -1021,7 +1021,7 @@ __DASHBOARD_CSS__
         </div>
       </div>
       <div class="srv-tiles">
-        <div class="srv-tile"><div class="srv-tile-icon"><i class="ti ti-route"></i></div><div class="srv-tile-text"><div class="srv-tile-label">Default port</div><div class="srv-tile-val">443 (TLS) · configurable per configuration</div></div></div>
+        <div class="srv-tile"><div class="srv-tile-icon"><i class="ti ti-route"></i></div><div class="srv-tile-text"><div class="srv-tile-label">Default port</div><div class="srv-tile-val">443 (TLS) · shared public ingress</div></div></div>
         <div class="srv-tile"><div class="srv-tile-icon"><i class="ti ti-versions"></i></div><div class="srv-tile-text"><div class="srv-tile-label">Version</div><div class="srv-tile-val">v3.0.0</div></div></div>
         <div class="srv-tile"><div class="srv-tile-icon"><i class="ti ti-bolt"></i></div><div class="srv-tile-text"><div class="srv-tile-label">Framework</div><div class="srv-tile-val">FastAPI + Uvicorn</div></div></div>
         <div class="srv-tile"><div class="srv-tile-icon"><i class="ti ti-device-floppy"></i></div><div class="srv-tile-text"><div class="srv-tile-label">Storage</div><div class="srv-tile-val">JSON File (/data)</div></div></div>
@@ -1050,9 +1050,9 @@ __DASHBOARD_CSS__
   <div class="tabpane" data-tabgroup="st" data-tab="diagnostics">
     <div id="pg-testws">
   <div class="card" style="max-width:660px">
-    <div class="cl amber" style="margin-top:0;margin-bottom:12px"><i class="ti ti-alert-triangle"></i><span>Only registered active UUIDs may connect (this is a VLESS/WS test; XHTTP is tested from the client).</span></div>
+    <div class="cl amber" style="margin-top:0;margin-bottom:12px"><i class="ti ti-alert-triangle"></i><span>This diagnostic tests the VLESS + WebSocket endpoint only. Test VMess, Trojan and Shadowsocks with their generated client links.</span></div>
     <div class="form-row" style="margin-bottom:12px">
-      <div class="fg" style="flex:1"><label>UUID (must exist in configurations)</label><input class="fi" id="ws-uuid" placeholder="UUID of an active configuration" style="width:100%"></div>
+      <div class="fg" style="flex:1"><label>Active VLESS profile UUID</label><input class="fi" id="ws-uuid" placeholder="UUID of an active configuration" style="width:100%"></div>
       <button class="btn btn-p" onclick="wsConn()"><i class="ti ti-plug-connected"></i> Connect</button>
       <button class="btn btn-d" onclick="wsDisc()"><i class="ti ti-plug-x"></i> Disconnect</button>
     </div>
@@ -2256,15 +2256,15 @@ async function loadConns(){
     }).join('');
   }catch(e){console.error(e)}
 }
-async function fetchDefaultVless(){
-  try{const r=await authF('/api/links'),d=await r.json();const links=d.links||[];const def=links.find(l=>l.limit_bytes===0&&l.active&&!l.expired)||links.find(l=>l.active&&!l.expired)||links[0];document.getElementById('vless-main').textContent=def?def.vless_link:'No configurations yet';}catch(e){}
+async function fetchDefaultClientLink(){
+  try{const r=await authF('/api/links'),d=await r.json();const links=d.links||[];const def=links.find(l=>l.limit_bytes===0&&l.active&&!l.expired)||links.find(l=>l.active&&!l.expired)||links[0];document.getElementById('default-client-main').textContent=def?(def.client_link||def.vless_link):'No client profiles yet';}catch(e){}
 }
 function cpText(id){navigator.clipboard.writeText(document.getElementById(id).textContent).then(()=>toast('Copied ✓','ok'))}
 function qrFor(id){
   const el = document.getElementById(id);
   if(el) showQR(el.textContent, "Default Link");
 }
-function refreshAll(){fetchStats();fetchSys();fetchDefaultVless();loadServerInfo();loadInbounds();loadLinks();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubs();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubsPage();if(document.getElementById('pg-connections').classList.contains('on'))loadConns();if(document.getElementById('pg-logs').classList.contains('on')){loadActivity();loadErrs();}toast('Refreshed','ok')}
+function refreshAll(){fetchStats();fetchSys();fetchDefaultClientLink();loadServerInfo();loadInbounds();loadLinks();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubs();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubsPage();if(document.getElementById('pg-connections').classList.contains('on'))loadConns();if(document.getElementById('pg-logs').classList.contains('on')){loadActivity();loadErrs();}toast('Refreshed','ok')}
 async function loadAccount(){
   try{
     const r=await authF('/api/account');
@@ -3794,7 +3794,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   initCharts();
   document.getElementById('set-host').textContent=location.host;
   document.getElementById('sub-all-url')&&(document.getElementById('sub-all-url').textContent=location.protocol+'//'+location.host+'/sub-all');
-  fetchStats();fetchSys();fetchDefaultVless();loadLinks();loadSubs();syncFx();
+  fetchStats();fetchSys();fetchDefaultClientLink();loadLinks();loadSubs();syncFx();
   tgLoad();
   setInterval(fetchStats,4000);
   setInterval(()=>{if(!document.hidden&&document.getElementById('pg-overview').classList.contains('on'))fetchSys();},4000);
