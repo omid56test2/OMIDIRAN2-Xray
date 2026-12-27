@@ -710,6 +710,8 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
     if not user_links:
         raise HTTPException(status_code=404, detail="User not found.")
     if assigned:
+        if not any(is_link_allowed(link) for link in user_links):
+            raise HTTPException(status_code=403, detail="This User account is inactive or expired.")
         async with INBOUNDS_LOCK:
             inbound = dict(INBOUNDS.get(WEBPROXY_INBOUND_ID) or {})
         if not inbound or not bool(inbound.get("enabled", True)):
@@ -3581,8 +3583,17 @@ async def update_user(user_id: str, request: Request, token=Depends(require_auth
     if not profile_ids:
         raise HTTPException(status_code=404, detail="User not found")
     # update_link propagates shared settings to all profiles in the group,
-    # while activity and traffic counters remain per-profile.
-    return await update_link(profile_ids[0], request, token)
+    # while activity and traffic counters remain per-profile. Refresh the relay
+    # profile set as quotas, expiry, or active status change.
+    result = await update_link(profile_ids[0], request, token)
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        has_webproxy = user_id in WEBPROXY_ASSIGNMENTS
+    if has_webproxy and webproxy_runtime_configured():
+        try:
+            await sync_webproxy_profile_file(reload_runtime=True)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return result
 
 
 @app.delete("/api/users/{user_id}")
@@ -3596,6 +3607,10 @@ async def delete_user(user_id: str, token=Depends(require_auth)):
         profile_ids = [user_id]
     if not profile_ids:
         raise HTTPException(status_code=404, detail="user not found")
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        has_webproxy = user_id in WEBPROXY_ASSIGNMENTS
+    if has_webproxy:
+        await _set_user_webproxy_assignment(user_id, False)
     for uid in profile_ids:
         await remove_link(uid)
     return {"ok": True, "deleted_user": user_id, "deleted_profiles": len(profile_ids)}
