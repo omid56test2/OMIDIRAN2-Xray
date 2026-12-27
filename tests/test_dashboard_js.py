@@ -137,6 +137,19 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn('id="cp-cur"', DASHBOARD_HTML)
         self.assertNotIn('id="cp-new"', DASHBOARD_HTML)
 
+    def test_new_admin_and_connection_labels_are_in_translation_dictionary_before_rules(self):
+        rules_index = DASHBOARD_HTML.index("const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)")
+        for phrase in (
+            "Current Account",
+            "New Account Credentials",
+            "Connected Users",
+            "Live Session Traffic",
+            "Account traffic used",
+            "Session traffic may reset on reconnect",
+        ):
+            self.assertLess(DASHBOARD_HTML.index(phrase), rules_index)
+        self.assertIn("return (Date.parse(b.connected_at||'')||0)-(Date.parse(a.connected_at||'')||0)", DASHBOARD_HTML)
+
     def test_connections_monitor_shows_stable_account_usage_and_live_sessions(self):
         for field in (
             'id="ch-count"',
