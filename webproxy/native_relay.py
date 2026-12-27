@@ -841,7 +841,7 @@ function stop(notify){
  }
  try{if(appPort&&appPort.close)appPort.close()}catch{}
 }
-function failed(){if(stopped)return;state('failed');stop(false)}
+function failed(){if(stopped)return;state('failed');stop(!!sessionToken)}
 async function createSession(firstBatch){
  try{
   const response=await fetch(cfg.origin+'/api/v1/session',{
