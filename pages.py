@@ -637,7 +637,7 @@ __DASHBOARD_CSS__
       <div class="cp-head-icon"><i class="ti ti-network"></i></div>
       <div class="cp-head-text">
         <div class="cp-head-title">Add Inbound</div>
-        <div class="cp-head-sub">Choose a supported protocol, transport and public port</div>
+        <div class="cp-head-sub">Choose one of four tested WebSocket protocols</div>
       </div>
     </div>
     <div class="cp-body">
@@ -650,14 +650,9 @@ __DASHBOARD_CSS__
           <div class="cp-block-label"><i class="ti ti-stack-2"></i> Protocol & transport</div>
           <select class="cp-input-full fs" id="in-protocol">
             <option value="vless-ws">VLESS · WebSocket</option>
-            <option value="vless-xhttp-packet-up">VLESS · XHTTP packet-up</option>
-            <option value="vless-xhttp-stream-up">VLESS · XHTTP stream-up</option>
             <option value="vmess-ws">VMess · WebSocket</option>
-            <option value="vmess-xhttp-packet-up">VMess · XHTTP packet-up</option>
-            <option value="vmess-xhttp-stream-up">VMess · XHTTP stream-up</option>
             <option value="trojan-ws">Trojan · WebSocket</option>
-            <option value="trojan-xhttp-packet-up">Trojan · XHTTP packet-up</option>
-            <option value="trojan-xhttp-stream-up">Trojan · XHTTP stream-up</option>
+            <option value="shadowsocks-ws">Shadowsocks · WebSocket (AEAD)</option>
           </select>
         </div>
       </div>
