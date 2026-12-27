@@ -720,6 +720,7 @@ AUTH = {
     "username": ADMIN_USERNAME_DEFAULT,
     "password_hash": hash_password(ADMIN_PASSWORD_DEFAULT),
 }
+AUTH_LOCK = asyncio.Lock()
 def _session_b64encode(value: bytes) -> str:
     """URL-safe base64 without padding, suitable for a cookie token."""
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
@@ -1666,43 +1667,51 @@ async def api_account(_=Depends(require_auth)):
 @app.post("/api/change-credentials")
 async def api_change_credentials(request: Request, token=Depends(require_auth)):
     body = await request.json()
+    current_username = str(body.get("current_username", "")).strip()
     current_password = str(body.get("current_password", ""))
-    if hash_password(current_password) != AUTH["password_hash"]:
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-
     new_username = str(body.get("new_username", "")).strip()
     new_password = str(body.get("new_password", ""))
 
-    if not new_username and not new_password:
-        raise HTTPException(status_code=400, detail="Enter a new username or password")
+    if not current_username:
+        raise HTTPException(status_code=400, detail="Enter your current username")
+    if not current_password:
+        raise HTTPException(status_code=400, detail="Enter your current password")
+    if not new_username:
+        raise HTTPException(status_code=400, detail="Enter a new username")
+    if len(new_username) < 3 or len(new_username) > 32:
+        raise HTTPException(status_code=400, detail="New username must be 3–32 characters long")
+    if any(ch.isspace() for ch in new_username):
+        raise HTTPException(status_code=400, detail="Username must not contain spaces")
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if not re.search(r"[A-Za-z]", new_password) or not re.search(r"[0-9]", new_password):
+        raise HTTPException(status_code=400, detail="New password must contain at least one letter and one number")
 
-    if new_username:
-        if len(new_username) < 3 or len(new_username) > 32:
-            raise HTTPException(status_code=400, detail="Username must be 3–32 characters long")
-        if any(ch.isspace() for ch in new_username):
-            raise HTTPException(status_code=400, detail="Username must not contain spaces")
+    async with AUTH_LOCK:
+        if not hmac.compare_digest(current_username, str(AUTH["username"])):
+            raise HTTPException(status_code=400, detail="Current username is incorrect")
+        supplied_hash = hash_password(current_password)
+        if not hmac.compare_digest(supplied_hash, str(AUTH["password_hash"])):
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
 
-    if new_password and len(new_password) < 4:
-        raise HTTPException(status_code=400, detail="New password must be at least 4 characters")
-
-    changed = []
-    if new_username:
+        changed = []
         if new_username != AUTH["username"]:
             AUTH["username"] = new_username
             changed.append("username")
-    if new_password:
-        AUTH["password_hash"] = hash_password(new_password)
-        changed.append("password")
+        new_hash = hash_password(new_password)
+        if not hmac.compare_digest(new_hash, str(AUTH["password_hash"])):
+            AUTH["password_hash"] = new_hash
+            changed.append("password")
 
-    if not changed:
-        raise HTTPException(status_code=400, detail="No changes were made")
+        if not changed:
+            raise HTTPException(status_code=400, detail="The new credentials are identical to the current credentials")
 
-    # Invalidate all sessions and issue a fresh one for the current browser.
-    fresh_token = await create_session()
+        # Every old stateless session is invalidated by the auth fingerprint.
+        # The current browser receives one fresh cookie in the response.
+        fresh_token = await create_session()
+        await save_state()
 
-    await save_state()
     log_activity("auth", f'Panel credentials changed: {", ".join(changed)}', "ok")
-
     resp = JSONResponse({"ok": True, "username": AUTH["username"]})
     resp.set_cookie(SESSION_COOKIE, fresh_token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
     return resp
@@ -1873,60 +1882,162 @@ async def clear_errors(_=Depends(require_auth)):
 @app.get("/api/connections")
 async def get_connections(_=Depends(require_auth)):
     """
-    Return live connections grouped by IP.
-    Each IP appears once with aggregated bytes and active session count.
-    raw_count remains the number of raw open sessions.
+    Return per-session live data plus a backwards-compatible IP aggregation.
+
+    Session bytes are transient counters for the currently open tunnel. Account
+    usage is calculated separately from the persisted logical User quota counters,
+    so a reconnect cannot make the displayed account consumption move backwards.
     """
     async with LINKS_LOCK:
-        snap = dict(LINKS)
+        link_snapshot = {key: dict(value) for key, value in LINKS.items()}
+    async with INBOUNDS_LOCK:
+        inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
 
-    grouped: dict[str, dict] = {}
-    for conn_id, c in connections.items():
-        ip = c.get("ip", "Unknown")
-        link = snap.get(c.get("uuid"))
-        label = link.get("label") if link else "Unknown"
-        g = grouped.get(ip)
-        if g is None:
-            g = {
+    # Connection entries are mutated only between await points in the event loop.
+    # Take detached records before calculating summaries so the response is one
+    # consistent in-memory view even if this endpoint is later moved to threads.
+    connection_snapshot = [
+        (str(conn_id), dict(value))
+        for conn_id, value in list(connections.items())
+        if isinstance(value, dict)
+    ]
+
+    def safe_nonnegative_int(value) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    user_usage: dict[str, dict] = {}
+    for profile_id, link in link_snapshot.items():
+        user_id = str(link.get("user_group_id") or profile_id)
+        item = user_usage.setdefault(user_id, {
+            "used_bytes": 0,
+            "limit_bytes": safe_nonnegative_int(link.get("limit_bytes")),
+            "label": str(link.get("label") or "Unknown"),
+            "ip_limit": safe_nonnegative_int(link.get("ip_limit")),
+            "profile_count": 0,
+        })
+        item["used_bytes"] += safe_nonnegative_int(link.get("used_bytes"))
+        item["profile_count"] += 1
+        # The logical User policy is shared; use the first available value if
+        # older profile data contains a missing or inconsistent copy.
+        if not item["limit_bytes"]:
+            item["limit_bytes"] = safe_nonnegative_int(link.get("limit_bytes"))
+
+    raw_sessions = []
+    grouped_by_ip: dict[str, dict] = {}
+    user_sessions: dict[str, int] = {}
+    user_ips: dict[str, set[str]] = {}
+    total_session_bytes = 0
+
+    for conn_id, connection in connection_snapshot:
+        profile_id = str(connection.get("uuid") or "")
+        link = link_snapshot.get(profile_id) or {}
+        user_id = str(link.get("user_group_id") or profile_id or "unknown")
+        usage = user_usage.get(user_id, {})
+        ip = str(connection.get("ip") or "Unknown")
+        session_bytes = safe_nonnegative_int(connection.get("bytes"))
+        connected_at = str(connection.get("connected_at") or "")
+        transport = str(connection.get("transport") or link.get("protocol") or "unknown")
+        protocol = str(link.get("protocol") or transport)
+        inbound_id = str(link.get("inbound_id") or "")
+        inbound = inbound_snapshot.get(inbound_id) or {}
+        account_used = safe_nonnegative_int(usage.get("used_bytes"))
+        account_limit = safe_nonnegative_int(usage.get("limit_bytes"))
+        account_remaining = max(0, account_limit - account_used) if account_limit > 0 else 0
+        usage_percent = (
+            min(100.0, round(account_used * 100.0 / account_limit, 1))
+            if account_limit > 0 else None
+        )
+        user_label = str(usage.get("label") or link.get("label") or "Unknown")
+        inbound_name = str(inbound.get("remark") or inbound.get("name") or inbound_id or protocol)
+
+        raw_sessions.append({
+            "connection_id": conn_id,
+            "uuid": profile_id,
+            "user_id": user_id,
+            "label": user_label,
+            "profile_label": inbound_name,
+            "inbound_id": inbound_id,
+            "ip": ip,
+            "protocol": protocol,
+            "transport": transport,
+            "connected_at": connected_at,
+            "bytes": session_bytes,
+            "bytes_fmt": fmt_bytes(session_bytes),
+            "user_used_bytes": account_used,
+            "user_used_fmt": fmt_bytes(account_used),
+            "user_limit_bytes": account_limit,
+            "user_limit_fmt": fmt_bytes(account_limit) if account_limit > 0 else "Unlimited",
+            "user_remaining_bytes": account_remaining,
+            "user_remaining_fmt": fmt_bytes(account_remaining) if account_limit > 0 else "Unlimited",
+            "user_usage_percent": usage_percent,
+            "user_ip_limit": safe_nonnegative_int(usage.get("ip_limit")),
+        })
+        total_session_bytes += session_bytes
+        user_sessions[user_id] = user_sessions.get(user_id, 0) + 1
+        user_ips.setdefault(user_id, set()).add(ip)
+
+        group = grouped_by_ip.get(ip)
+        if group is None:
+            group = {
                 "ip": ip,
                 "sessions": 0,
                 "bytes": 0,
                 "labels": set(),
                 "transports": set(),
-                "first_connected_at": c.get("connected_at"),
-                "last_connected_at": c.get("connected_at"),
+                "first_connected_at": connected_at or None,
+                "last_connected_at": connected_at or None,
             }
-            grouped[ip] = g
-        g["sessions"] += 1
-        g["bytes"] += c.get("bytes", 0)
-        g["labels"].add(label)
-        g["transports"].add(c.get("transport", "vless-ws"))
-        ca = c.get("connected_at")
-        if ca:
-            if not g["first_connected_at"] or ca < g["first_connected_at"]:
-                g["first_connected_at"] = ca
-            if not g["last_connected_at"] or ca > g["last_connected_at"]:
-                g["last_connected_at"] = ca
+            grouped_by_ip[ip] = group
+        group["sessions"] += 1
+        group["bytes"] += session_bytes
+        group["labels"].add(user_label)
+        group["transports"].add(transport)
+        if connected_at:
+            if not group["first_connected_at"] or connected_at < group["first_connected_at"]:
+                group["first_connected_at"] = connected_at
+            if not group["last_connected_at"] or connected_at > group["last_connected_at"]:
+                group["last_connected_at"] = connected_at
 
-    result = []
-    for ip, g in grouped.items():
-        result.append({
-            "ip": ip,
-            "sessions": g["sessions"],
-            "labels": sorted(g["labels"]),
-            "label": " · ".join(sorted(g["labels"])) if g["labels"] else "Unknown",
-            "transports": sorted(g["transports"]),
-            "bytes": g["bytes"],
-            "bytes_fmt": fmt_bytes(g["bytes"]),
-            "connected_at": g["first_connected_at"],
-            "last_connected_at": g["last_connected_at"],
+    for session in raw_sessions:
+        session["user_connection_count"] = user_sessions.get(session["user_id"], 1)
+        session["user_connected_ips"] = len(user_ips.get(session["user_id"], set()))
+
+    raw_sessions.sort(
+        key=lambda item: item.get("connected_at") or "",
+        reverse=True,
+    )
+
+    legacy_connections = []
+    for group in grouped_by_ip.values():
+        legacy_connections.append({
+            "ip": group["ip"],
+            "sessions": group["sessions"],
+            "labels": sorted(group["labels"]),
+            "label": " · ".join(sorted(group["labels"])) if group["labels"] else "Unknown",
+            "transports": sorted(group["transports"]),
+            "bytes": group["bytes"],
+            "bytes_fmt": fmt_bytes(group["bytes"]),
+            "connected_at": group["first_connected_at"],
+            "last_connected_at": group["last_connected_at"],
         })
-    result.sort(key=lambda x: x.get("last_connected_at") or "", reverse=True)
+    legacy_connections.sort(key=lambda item: item.get("last_connected_at") or "", reverse=True)
 
+    unique_ips = len(grouped_by_ip)
+    active_users = len(user_sessions)
     return {
-        "connections": result,
-        "count": len(result),          # Unique IP count
-        "raw_count": len(connections), # Total raw open-session count
+        # Compatibility field: one aggregate row per IP, as in previous builds.
+        "connections": legacy_connections,
+        # New UI: one record per authenticated live session.
+        "sessions": raw_sessions,
+        "count": unique_ips,
+        "raw_count": len(raw_sessions),
+        "active_users": active_users,
+        "total_session_bytes": total_session_bytes,
+        "total_session_bytes_fmt": fmt_bytes(total_session_bytes),
+        "updated_at": datetime.now().isoformat(),
     }
 
 # ── Shared link create/delete helpers (used by API and Telegram bot) ───────
