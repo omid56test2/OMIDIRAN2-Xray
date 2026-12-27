@@ -217,6 +217,37 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(session.closed)
 
 
+class NativeRelayRegistryCapacityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_global_and_per_user_session_limits_are_enforced(self):
+        registry = relay.SessionRegistry(lambda: b"k" * 32)
+        with patch.object(relay, "MAX_LIVE_SESSIONS", 2), patch.object(
+            relay, "MAX_SESSIONS_PER_USER", 1
+        ):
+            first = await registry.create(
+                "proxy.example.test", "user-one",
+                b"a" * 16, b"b" * 16, "127.0.0.1", 2398,
+            )
+            duplicate_user = await registry.create(
+                "proxy.example.test", "user-one",
+                b"a" * 16, b"b" * 16, "127.0.0.1", 2398,
+            )
+            second_user = await registry.create(
+                "proxy.example.test", "user-two",
+                b"c" * 16, b"b" * 16, "127.0.0.1", 2398,
+            )
+            global_overflow = await registry.create(
+                "proxy.example.test", "user-three",
+                b"d" * 16, b"b" * 16, "127.0.0.1", 2398,
+            )
+
+        self.assertIsNotNone(first)
+        self.assertIsNone(duplicate_user)
+        self.assertIsNotNone(second_user)
+        self.assertIsNone(global_overflow)
+        self.assertEqual(await registry.count(), 2)
+        await registry.shutdown_all("capacity_test")
+
+
 class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.original_links = dict(main.LINKS)
