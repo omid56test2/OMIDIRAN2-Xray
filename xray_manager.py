@@ -179,22 +179,23 @@ class XrayManager:
     @staticmethod
     def _xray_user(uid: str, link: dict[str, Any], family: str) -> dict[str, Any]:
         email = XrayManager._email_for_user(uid, link)
+        client_uuid = str(link.get("client_uuid") or uid).strip()
         if family == "trojan":
             return {
-                "password": str(link.get("password") or uid),
+                "password": str(link.get("password") or client_uuid),
                 "email": email,
                 "level": 0,
             }
         if family == "vmess":
-            return {"id": uid, "email": email, "level": 0}
+            return {"id": client_uuid, "email": email, "level": 0}
         if family == "shadowsocks":
             return {
-                "password": str(link.get("ss_password") or ""),
+                "password": str(link.get("ss_password") or client_uuid if link.get("client_uuid") else link.get("ss_password") or ""),
                 "method": str(link.get("ss_method") or "aes-256-gcm"),
                 "email": email,
                 "level": 0,
             }
-        return {"id": uid, "email": email, "level": 0}
+        return {"id": client_uuid, "email": email, "level": 0}
 
     def _build_inbound(
         self,
