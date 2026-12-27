@@ -89,6 +89,11 @@ jobs:
             --server=127.0.0.1:10085 /app/tests/xray_add_vmess_user.json
           docker exec xray-smoke /usr/local/bin/xray api adu \
             --server=127.0.0.1:10085 /app/tests/xray_add_trojan_user.json
+          docker exec xray-smoke /usr/local/bin/xray api adi \
+            --server=127.0.0.1:10085 \
+            /app/tests/xray_add_shadowsocks_inbound.json
+          docker exec xray-smoke /usr/local/bin/xray api adu \
+            --server=127.0.0.1:10085 /app/tests/xray_add_shadowsocks_user.json
 
           if ! docker exec xray-smoke python /app/tests/xray_multi_protocol_smoke.py; then
             docker logs xray-smoke || true
@@ -99,8 +104,10 @@ jobs:
             --server=127.0.0.1:10085 -tag=omid-vmess-smoke omid-smoke-vmess
           docker exec xray-smoke /usr/local/bin/xray api rmu \
             --server=127.0.0.1:10085 -tag=omid-trojan-smoke omid-smoke-trojan
+          docker exec xray-smoke /usr/local/bin/xray api rmu \
+            --server=127.0.0.1:10085 -tag=omid-shadowsocks-smoke omid-smoke-shadowsocks
           docker exec xray-smoke /usr/local/bin/xray api rmi \
-            --server=127.0.0.1:10085 omid-vmess-smoke omid-trojan-smoke
+            --server=127.0.0.1:10085 omid-vmess-smoke omid-trojan-smoke omid-shadowsocks-smoke
       - name: Smoke test panel startup and Xray health
         shell: bash
         run: |
