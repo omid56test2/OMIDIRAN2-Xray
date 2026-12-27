@@ -24,7 +24,9 @@ on:
       - Dockerfile
       - scripts/run-container.sh
       - scripts/detect-public-host.py
+      - scripts/detect-mtproxy-nat.sh
       - scripts/resolve-webproxy-ports.sh
+      - public_host.py
       - webproxy/**
       - tests/**
       - main.py
