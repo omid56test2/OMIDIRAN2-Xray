@@ -876,6 +876,7 @@ async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
 NATIVE_TWP_REGISTRY = None
 NATIVE_TWP_SWEEPER_TASK: asyncio.Task | None = None
 NATIVE_TWP_CONNECTIONS: dict[str, str] = {}
+NATIVE_TWP_IP_LOCK = asyncio.Lock()
         return True
 
 
@@ -2300,21 +2301,38 @@ async def native_twp_websocket(ws: WebSocket):
     if not forwarded_ip and ws.client:
         forwarded_ip = str(ws.client.host)
     connection_id = secrets.token_urlsafe(9)
-    profile_id = next(
-        (key for key, link in LINKS.items()
-         if str(link.get("user_group_id") or key) == session.user_id),
-        "",
-    )
-    connections[connection_id] = {
-        "uuid": profile_id,
-        "ip": forwarded_ip or "Unknown",
-        "transport": "telegram-webproxy",
-        "protocol": "telegram-webproxy",
-        "inbound_id": WEBPROXY_INBOUND_ID,
-        "connected_at": datetime.now().isoformat(),
-        "bytes": 0,
-    }
-    NATIVE_TWP_CONNECTIONS[token] = connection_id
+    connection_ip = forwarded_ip or "Unknown"
+    async with NATIVE_TWP_IP_LOCK:
+        user_profiles = [
+            (key, link) for key, link in LINKS.items()
+            if str(link.get("user_group_id") or key) == session.user_id
+        ]
+        profile_id = user_profiles[0][0] if user_profiles else ""
+        try:
+            ip_limit = max(0, int(user_profiles[0][1].get("ip_limit", 0) or 0)) if user_profiles else 0
+        except (TypeError, ValueError):
+            ip_limit = 0
+        profile_ids = {key for key, _link in user_profiles}
+        active_ips = {
+            str(item.get("ip") or "")
+            for item in connections.values()
+            if str(item.get("uuid") or "") in profile_ids and item.get("ip")
+        }
+        if ip_limit > 0 and connection_ip not in active_ips and len(active_ips) >= ip_limit:
+            await registry.drop(token, "user_ip_limit")
+            await ws.close(code=1008, reason="IP limit reached")
+            return
+        connections[connection_id] = {
+            "uuid": profile_id,
+            "user_id": session.user_id,
+            "ip": connection_ip,
+            "transport": "telegram-webproxy",
+            "protocol": "telegram-webproxy",
+            "inbound_id": WEBPROXY_INBOUND_ID,
+            "connected_at": datetime.now().isoformat(),
+            "bytes": 0,
+        }
+        NATIVE_TWP_CONNECTIONS[token] = connection_id
     await ws.accept(subprotocol=expected_protocol)
     try:
         while True:
