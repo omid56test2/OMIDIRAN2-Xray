@@ -18,6 +18,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("Four fixed WebSocket profiles", DASHBOARD_HTML)
         self.assertIn('id="nl-inbounds-list"', DASHBOARD_HTML)
         self.assertIn('id="nl-custom-uid"', DASHBOARD_HTML)
+        self.assertIn('id="nl-client-uuid"', DASHBOARD_HTML)
         self.assertIn('id="el-inbounds-list"', DASHBOARD_HTML)
         self.assertIn('id="el-select-all"', DASHBOARD_HTML)
         self.assertIn("function renderEditInboundChoices", DASHBOARD_HTML)
@@ -33,6 +34,22 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn('onclick="deleteInbound(', DASHBOARD_HTML)
         self.assertNotIn("async function createInbound()", DASHBOARD_HTML)
         self.assertNotIn("async function toggleInbound(", DASHBOARD_HTML)
+
+    def test_add_user_form_uses_optional_client_uuid_and_balanced_sections(self):
+        self.assertIn('class="cp-user-create"', DASHBOARD_HTML)
+        self.assertIn('class="cp-user-layout"', DASHBOARD_HTML)
+        self.assertIn('class="cp-limits-grid"', DASHBOARD_HTML)
+        self.assertIn('id="nl-client-uuid"', DASHBOARD_HTML)
+        self.assertIn('Client UUID', DASHBOARD_HTML)
+        self.assertIn('Xray Stats Tag', DASHBOARD_HTML)
+        self.assertIn('Leave empty to generate automatically.', DASHBOARD_HTML)
+        self.assertIn('inbound_ids,email:label,custom_uid,client_uuid,limit_value:val||0', DASHBOARD_HTML)
+        start = DASHBOARD_HTML.index('<div class="cp-body cp-user-create">')
+        end = DASHBOARD_HTML.index('<div class="cfg-grid" id="links-grid">', start)
+        form = DASHBOARD_HTML[start:end]
+        self.assertNotIn('<div class="cp-row', form)
+        self.assertEqual(form.count('id="nl-client-uuid"'), 1)
+        self.assertIn('id="nl-create-submit"', form)
 
     def test_user_editor_contains_account_fields_but_no_inbound_tuning(self):
         self.assertIn('id="el-custom-uid"', DASHBOARD_HTML)
