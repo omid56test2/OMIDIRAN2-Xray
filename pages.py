@@ -1916,8 +1916,9 @@ function renderInboundChoices(inbounds){
   box.innerHTML=inbounds.map(inb=>{
     const isWebProxy=inb.id===TELEGRAM_WEBPROXY_INBOUND_ID;
     const hint=isWebProxy?(' · '+String(inb.status||'Not configured')):'';
+    const unavailable=isWebProxy&&!previous.has(inb.id)&&(!inb.enabled||!inb.configured||!inb.ready);
     return '<label class="user-inbound-choice '+(isWebProxy?'user-inbound-choice-webproxy':'')+'">'+
-      '<input type="checkbox" name="nl-inbounds" value="'+esc(inb.id)+'" '+(previous.has(inb.id)?'checked':'')+'>'+
+      '<input type="checkbox" name="nl-inbounds" value="'+esc(inb.id)+'" '+(previous.has(inb.id)?'checked':'')+' '+(unavailable?'disabled':'')+'>'+
       '<span>'+esc(inb.remark||inb.protocol)+esc(hint)+'</span></label>';
   }).join('');
 }
