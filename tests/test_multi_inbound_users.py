@@ -173,11 +173,6 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(ss_payload).decode("utf-8"), "aes-256-gcm:" + expected_uuid)
         self.assertEqual(main.LINKS[by_protocol["shadowsocks-ws"]["uuid"]]["ss_password"], expected_uuid)
 
-        new_profile = await main.add_user_inbounds(
-            created["user_id"],
-            make_request({"inbound_ids": ["builtin-vless-ws"]}),
-        )
-        self.assertEqual(new_profile["profiles"][0]["client_uuid"], expected_uuid)
 
     async def test_client_uuid_is_auto_generated_when_empty_and_validated_when_supplied(self):
         created = await main.create_user(make_request({
@@ -188,6 +183,11 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         generated = created["client_uuid"]
         self.assertRegex(generated, r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
         self.assertEqual({profile["client_uuid"] for profile in created["profiles"]}, {generated})
+        added = await main.add_user_inbounds(
+            created["user_id"],
+            make_request({"inbound_ids": ["builtin-trojan-ws", "builtin-shadowsocks-ws"]}),
+        )
+        self.assertEqual({profile["client_uuid"] for profile in added["profiles"]}, {generated})
 
         with self.assertRaises(HTTPException) as invalid:
             await main.create_user(make_request({
