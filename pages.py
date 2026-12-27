@@ -1917,16 +1917,15 @@ async function saveEditLink(){
   const sub_token=document.getElementById('el-token').value.trim();
   const body={label,custom_uid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
   if(Number.isFinite(expInput)&&expInput>=0)body.expires_days=expInput;
+  const profiles=allLinksList.filter(profile=>(profile.user_id||profile.user_group_id||profile.uuid)===userId);
+  const currentIds=new Set(profiles.map(profile=>profile.inbound_id).filter(Boolean));
+  const selectedIds=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]:checked')).map(input=>input.value);
+  if(!selectedIds.length){toast('Select at least one Inbound for this User.','err');return;}
+  const selectedSet=new Set(selectedIds);
   try{
     const r=await authF('/api/users/'+encodeURIComponent(userId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.detail||'User update failed');
-
-    const profiles=allLinksList.filter(profile=>(profile.user_id||profile.user_group_id||profile.uuid)===userId);
-    const currentIds=new Set(profiles.map(profile=>profile.inbound_id).filter(Boolean));
-    const selectedIds=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]:checked')).map(input=>input.value);
-    if(!selectedIds.length)throw new Error('Select at least one Inbound for this User.');
-    const selectedSet=new Set(selectedIds);
     const addIds=selectedIds.filter(id=>!currentIds.has(id));
     const removeIds=Array.from(currentIds).filter(id=>!selectedSet.has(id));
 
