@@ -86,7 +86,7 @@ class XrayManagerTests(unittest.TestCase):
         self.assertEqual(config["routing"]["rules"][0]["outboundTag"], "direct")
         self.assertNotIn("firewall", config["outbounds"][0].get("settings", {}))
 
-    def test_config_builds_separate_loopback_inbounds_for_vless_vmess_trojan(self):
+    def test_config_builds_separate_loopback_inbounds_for_all_four_websocket_protocols(self):
         inbound_records = {
             "legacy-vless": inbound(
                 "legacy-vless", "vless-ws",
@@ -121,8 +121,8 @@ class XrayManagerTests(unittest.TestCase):
         self.assertEqual(len(by_tag), 4)
         self.assertEqual({item["protocol"] for item in by_tag.values()}, {"vless", "vmess", "trojan", "shadowsocks"})
         self.assertTrue(all(item["listen"] == "127.0.0.1" for item in by_tag.values()))
-        self.assertEqual(len({item["port"] for item in by_tag.values()}), 3)
-        self.assertEqual(len({item["streamSettings"]["wsSettings"]["path"] for item in by_tag.values()}), 3)
+        self.assertEqual(len({item["port"] for item in by_tag.values()}), 4)
+        self.assertEqual(len({item["streamSettings"]["wsSettings"]["path"] for item in by_tag.values()}), 4)
 
         def item_for(profile_id):
             tag = self.manager._targets[profile_id]["tag"]
