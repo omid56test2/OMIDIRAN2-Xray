@@ -2233,78 +2233,164 @@ function showQR(link, title){
   modal.classList.add("show");
 }
 let allSubsRaw=[];
-function parseBytesFmt(s){
-  if(!s)return 0;
-  const m=String(s).match(/([\d.]+)\s*([A-Za-z]+)/);
-  if(!m)return 0;
-  const n=parseFloat(m[1]),u=m[2].toUpperCase();
-  const mult={B:1,KB:1024,MB:1024**2,GB:1024**3,TB:1024**4};
-  return n*(mult[u]||1);
+let connectionSessions=[];
+let connectionSummary={};
+let connectionRequestSequence=0;
+let connectionLastSuccessAt=0;
+
+function connectionDurationSeconds(value){
+  const stamp=Date.parse(value||'');
+  return Number.isFinite(stamp)?Math.max(0,Math.floor((Date.now()-stamp)/1000)):0;
+}
+function connectionDurationLabel(seconds){
+  if(seconds<60)return seconds+' seconds';
+  if(seconds<3600)return Math.floor(seconds/60)+' minutes';
+  const hours=Math.floor(seconds/3600),mins=Math.floor((seconds%3600)/60);
+  return mins?hours+'h '+mins+'m':hours+' hours';
+}
+function connectionProtocolFamily(value){
+  const p=String(value||'').toLowerCase();
+  if(p.includes('shadowsocks'))return 'shadowsocks';
+  if(p.includes('trojan'))return 'trojan';
+  if(p.includes('vmess'))return 'vmess';
+  if(p.includes('xhttp'))return 'xhttp';
+  if(p.includes('vless'))return 'vless';
+  return 'unknown';
+}
+function renderConns(){
+  const grid=document.getElementById('conns-grid');
+  const empty=document.getElementById('conns-empty');
+  if(!grid||!empty)return;
+  const query=(document.getElementById('conns-search')?.value||'').trim().toLowerCase();
+  const protocol=document.getElementById('conns-protocol-filter')?.value||'all';
+  const sort=document.getElementById('conns-sort')?.value||'recent';
+  let rows=connectionSessions.filter(c=>{
+    const family=connectionProtocolFamily(c.protocol||c.transport);
+    if(protocol!=='all'&&family!==protocol)return false;
+    if(!query)return true;
+    const haystack=[c.label,c.profile_label,c.ip,c.protocol,c.transport,c.inbound_id].join(' ').toLowerCase();
+    return haystack.includes(query);
+  });
+  rows.sort((a,b)=>{
+    if(sort==='longest')return connectionDurationSeconds(b.connected_at)-connectionDurationSeconds(a.connected_at);
+    if(sort==='account-usage')return (Number(b.user_usage_percent)||0)-(Number(a.user_usage_percent)||0);
+    if(sort==='session-traffic')return (Number(b.bytes)||0)-(Number(a.bytes)||0);
+    return String(b.connected_at||'').localeCompare(String(a.connected_at||''));
+  });
+
+  const count=document.getElementById('conns-visible-count');
+  if(count)count.textContent=rows.length+' / '+connectionSessions.length+' sessions';
+  if(!connectionSessions.length){
+    grid.innerHTML='';
+    empty.style.display='block';
+    document.getElementById('conns-empty-title').textContent='No active connections';
+    document.getElementById('conns-empty-sub').textContent='Sessions appear here as clients connect. Account usage remains saved when a session closes.';
+    return;
+  }
+  if(!rows.length){
+    grid.innerHTML='';
+    empty.style.display='block';
+    document.getElementById('conns-empty-title').textContent='No matching sessions';
+    document.getElementById('conns-empty-sub').textContent='Try a different search term or protocol filter.';
+    return;
+  }
+  empty.style.display='none';
+  grid.innerHTML=rows.map(c=>{
+    const ip=String(c.ip||'Unknown');
+    const label=String(c.label||'Unknown user');
+    const profileLabel=String(c.profile_label||c.inbound_id||'Profile');
+    const proto=String(c.protocol||c.transport||'unknown');
+    const sessionBytes=Math.max(0,Number(c.bytes)||0);
+    const sessionBytesLabel=fmtB(sessionBytes);
+    const used=Math.max(0,Number(c.user_used_bytes)||0);
+    const limit=Math.max(0,Number(c.user_limit_bytes)||0);
+    const usedLabel=c.user_used_fmt||fmtB(used);
+    const limitLabel=limit>0?(c.user_limit_fmt||fmtB(limit)):'Unlimited';
+    const remaining=Math.max(0,Number(c.user_remaining_bytes)||0);
+    const percent=limit>0?Math.min(100,Math.max(0,Number(c.user_usage_percent??(used/limit*100))||0)):0;
+    const percentLabel=Math.round(percent);
+    const usageTone=percent>=90?'critical':'';
+    const usageText=limit>0?usedLabel+' of '+limitLabel+' · '+percentLabel+'% used':usedLabel+' used · unlimited quota';
+    const remainingText=limit>0?fmtB(remaining)+' remaining':'Unlimited';
+    const dur=connectionDurationLabel(connectionDurationSeconds(c.connected_at));
+    const connectedAt=Date.parse(c.connected_at||'');
+    const connectedText=Number.isFinite(connectedAt)?new Date(connectedAt).toLocaleString():'—';
+    const sessionsForUser=Math.max(1,Number(c.user_connection_count)||1);
+    const userIps=Math.max(1,Number(c.user_connected_ips)||1);
+    const ipLimit=Math.max(0,Number(c.user_ip_limit)||0);
+    return '<article class="conn-card-v2">' +
+      '<div class="conn-card-v2-top">' +
+        '<div class="conn-avatar"><i class="ti ti-device-desktop"></i></div>' +
+        '<div class="conn-card-v2-id">' +
+          '<div class="conn-ip-v2">'+esc(ip)+' <button class="conn-ip-copy" type="button" data-copy-conn-ip="'+esc(ip)+'" title="Copy IP" aria-label="Copy IP"><i class="ti ti-copy"></i></button></div>' +
+          '<div class="conn-label-v2">'+esc(label)+' · '+esc(profileLabel)+'</div>' +
+        '</div>' +
+        '<span class="conn-status-pill"><span class="dot dg pulse"></span> LIVE</span>' +
+      '</div>' +
+      '<div class="conn-card-v2-divider"></div>' +
+      '<div class="conn-card-v2-body">' +
+        '<div class="conn-session-meta">'+protoBadge(proto)+'<span>'+sessionsForUser+' user session(s)</span><span>'+userIps+'/'+(ipLimit||'∞')+' IPs</span></div>' +
+        '<section class="conn-account-usage">' +
+          '<div class="conn-account-head"><span><i class="ti ti-database"></i> Account traffic used</span><strong>'+esc(usedLabel)+' <small>/ '+esc(limitLabel)+'</small></strong></div>' +
+          '<div class="conn-account-track '+(limit>0?'':'unlimited')+'" role="progressbar" aria-label="Account quota usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+(limit>0?percentLabel:0)+'" aria-valuetext="'+esc(usageText)+'"><span class="conn-account-fill '+usageTone+'" style="width:'+percent+'%"></span></div>' +
+          '<div class="conn-account-foot"><span>'+(limit>0?'Quota usage':'Unlimited quota')+'</span><strong>'+(limit>0?percentLabel+'%':'∞')+'</strong><span>'+esc(remainingText)+'</span></div>' +
+        '</section>' +
+        '<div class="conn-stat-row">' +
+          '<div class="conn-stat-box"><div class="conn-stat-icon"><i class="ti ti-transfer"></i></div><div><div class="conn-stat-text-label">This session</div><div class="conn-stat-text-val">'+esc(sessionBytesLabel)+'</div></div></div>' +
+          '<div class="conn-stat-box"><div class="conn-stat-icon time"><i class="ti ti-clock"></i></div><div><div class="conn-stat-text-label">Connected for</div><div class="conn-stat-text-val">'+esc(dur)+'</div></div></div>' +
+        '</div>' +
+        '<div class="conn-session-footer"><span><i class="ti ti-calendar-time"></i> '+esc(connectedText)+'</span><span>Session traffic may reset on reconnect</span></div>' +
+      '</div>' +
+    '</article>';
+  }).join('');
+  grid.querySelectorAll('[data-copy-conn-ip]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const value=button.getAttribute('data-copy-conn-ip')||'';
+      navigator.clipboard.writeText(value).then(()=>toast('IP copied','ok')).catch(()=>toast('Could not copy IP','err'));
+    });
+  });
 }
 async function loadConns(){
+  const requestId=++connectionRequestSequence;
   try{
-    const r=await authF('/api/connections'),d=await r.json();
-    const grid=document.getElementById('conns-grid'),ce=document.getElementById('conns-empty');
-    document.getElementById('conns-live').innerHTML='<span class="dot dg pulse"></span> '+d.count+' connections';
-    document.getElementById('ch-count').textContent=d.count;
-    const conns=d.connections||[];
-    if(!d.count){
-      grid.innerHTML='';ce.style.display='block';
-      document.getElementById('ch-traffic').textContent='—';
-      document.getElementById('ch-avgdur').textContent='—';
-      document.getElementById('ch-uniq').textContent='—';
-      return;
-    }
-    ce.style.display='none';
-    const totalBytes=conns.reduce((s,c)=>s+parseBytesFmt(c.bytes_fmt),0);
+    const r=await authF('/api/connections');
+    if(!r.ok)throw new Error('Could not load live connections');
+    const d=await r.json();
+    if(requestId!==connectionRequestSequence)return;
+
+    connectionSessions=Array.isArray(d.sessions)?d.sessions:(d.connections||[]).map((c,index)=>({
+      connection_id:'legacy-'+index,uuid:'',user_id:'',label:c.label||'Unknown',
+      profile_label:'',ip:c.ip,protocol:(c.transports||[])[0]||'unknown',
+      transport:(c.transports||[])[0]||'unknown',connected_at:c.connected_at,
+      bytes:Number(c.bytes)||0,bytes_fmt:c.bytes_fmt||fmtB(Number(c.bytes)||0),
+      user_used_bytes:0,user_limit_bytes:0,user_used_fmt:'0 B',user_limit_fmt:'Unlimited'
+    }));
+    connectionSummary=d||{};
+    const sessions=connectionSessions;
+    const activeSessions=Number(d.raw_count??sessions.length)||0;
+    const activeUsers=Number(d.active_users??new Set(sessions.map(s=>s.user_id).filter(Boolean)).size)||0;
+    const totalBytes=Number(d.total_session_bytes??sessions.reduce((sum,s)=>sum+(Number(s.bytes)||0),0))||0;
+    const uniqueIps=Number(d.count??new Set(sessions.map(s=>s.ip)).size)||0;
+    const durations=sessions.map(s=>connectionDurationSeconds(s.connected_at));
+    const avgSec=durations.length?Math.floor(durations.reduce((a,b)=>a+b,0)/durations.length):0;
+    document.getElementById('conns-live').innerHTML='<span class="dot dg pulse"></span> '+activeSessions+' live sessions';
+    document.getElementById('ch-count').textContent=activeSessions;
+    document.getElementById('ch-users').textContent=activeUsers;
     document.getElementById('ch-traffic').textContent=fmtB(totalBytes);
-    const uniqIps=new Set(conns.map(c=>c.ip)).size;
-    document.getElementById('ch-uniq').textContent=uniqIps;
-    const durs=conns.map(c=>c.connected_at?Math.max(0,Math.floor((Date.now()-new Date(c.connected_at).getTime())/1000)):0);
-    const avgSec=durs.length?Math.floor(durs.reduce((a,b)=>a+b,0)/durs.length):0;
-    document.getElementById('ch-avgdur').textContent=avgSec<60?avgSec+' seconds':avgSec<3600?Math.floor(avgSec/60)+' minutes':Math.floor(avgSec/3600)+' hours';
-    const maxDur=Math.max(...durs,1);
-    grid.innerHTML=conns.map(c=>{
-      const secs=c.connected_at?Math.max(0,Math.floor((Date.now()-new Date(c.connected_at).getTime())/1000)):0;
-      const dur=secs<60?secs+' seconds':secs<3600?Math.floor(secs/60)+' minutes':Math.floor(secs/3600)+' hours';
-      const durPct=Math.min(100,Math.round((secs/maxDur)*100));
-      const protoVal=c.transport==='vless-ws'?'vless-ws':(c.transport||'').replace('xhttp-','xhttp-');
-      return `<div class="conn-card-v2">
-        <div class="conn-card-v2-glow"></div>
-        <div class="conn-card-v2-top">
-          <div class="conn-avatar"><i class="ti ti-device-desktop"></i></div>
-          <div class="conn-card-v2-id">
-            <div class="conn-ip-v2">${esc(c.ip)}
-              <button class="conn-ip-copy" onclick="navigator.clipboard.writeText('${esc(c.ip)}').then(()=>toast('IP copied','ok'))" title="Copy IP"><i class="ti ti-copy"></i></button>
-            </div>
-            <div class="conn-label-v2">${esc(c.label)}</div>
-          </div>
-          <span class="conn-status-pill"><span class="dot dg pulse"></span> Live</span>
-        </div>
-        <div class="conn-card-v2-divider"></div>
-        <div class="conn-card-v2-body">
-          <div class="conn-proto-row">${protoBadge(protoVal)}</div>
-          <div class="conn-stat-row">
-            <div class="conn-stat-box">
-              <div class="conn-stat-icon"><i class="ti ti-transfer"></i></div>
-              <div>
-                <div class="conn-stat-text-label">Traffic</div>
-                <div class="conn-stat-text-val">${esc(c.bytes_fmt)}</div>
-              </div>
-            </div>
-            <div class="conn-stat-box">
-              <div class="conn-stat-icon time"><i class="ti ti-clock"></i></div>
-              <div>
-                <div class="conn-stat-text-label">Connection duration</div>
-                <div class="conn-stat-text-val">${dur}</div>
-              </div>
-            </div>
-          </div>
-          <div class="conn-duration-track"><div class="conn-duration-fill" style="width:${durPct}%"></div></div>
-        </div>
-      </div>`;
-    }).join('');
-  }catch(e){console.error(e)}
+    document.getElementById('ch-avgdur').textContent=activeSessions?connectionDurationLabel(avgSec):'—';
+    document.getElementById('ch-uniq').textContent=uniqueIps;
+    connectionLastSuccessAt=Date.now();
+    const updated=document.getElementById('conns-last-updated');
+    if(updated)updated.textContent='Updated '+new Date(connectionLastSuccessAt).toLocaleTimeString();
+    renderConns();
+  }catch(e){
+    if(requestId!==connectionRequestSequence)return;
+    const live=document.getElementById('conns-live');
+    if(live)live.textContent=connectionLastSuccessAt?'Showing last successful snapshot':'Connection data unavailable';
+    const updated=document.getElementById('conns-last-updated');
+    if(updated&&connectionLastSuccessAt)updated.textContent='Update failed · last good data kept';
+    console.warn('Connections refresh failed:',e);
+  }
 }
 async function fetchDefaultClientLink(){
   try{const r=await authF('/api/links'),d=await r.json();const links=d.links||[];const def=links.find(l=>l.limit_bytes===0&&l.active&&!l.expired)||links.find(l=>l.active&&!l.expired)||links[0];document.getElementById('default-client-main').textContent=def?(def.client_link||def.vless_link):'No client profiles yet';}catch(e){}
@@ -2320,31 +2406,46 @@ async function loadAccount(){
     const r=await authF('/api/account');
     if(!r.ok)return;
     const d=await r.json();
-    const el=document.getElementById('cp-user');
+    const el=document.getElementById('cp-current-user');
     if(el)el.value=d.username||'';
   }catch(e){}
 }
 async function changeCredentials(){
-  const user=document.getElementById('cp-user').value.trim();
-  const cur=document.getElementById('cp-cur').value;
-  const nw=document.getElementById('cp-new').value;
-  const cf=document.getElementById('cp-cf').value;
-  if(!user){toast('Enter username','err');return}
-  if(user.length<3||user.length>32){toast('Username must be 3–32 characters','err');return}
-  if(/\s/.test(user)){toast('Username cannot contain spaces','err');return}
-  if(!cur){toast('Current password is required','err');return}
-  if(nw&&nw.length<4){toast('New password must be at least 4 characters','err');return}
-  if(nw!==cf){toast('New passwords do not match','err');return}
-  if(!nw && !user){toast('No changes to save','err');return}
+  const currentUser=document.getElementById('cp-current-user').value.trim();
+  const currentPassword=document.getElementById('cp-current-password').value;
+  const newUser=document.getElementById('cp-new-user').value.trim();
+  const newPassword=document.getElementById('cp-new-password').value;
+  const confirmPassword=document.getElementById('cp-confirm-password').value;
+  const submit=document.getElementById('cp-save');
+  if(!currentUser){toast('Enter your current username','err');return}
+  if(!currentPassword){toast('Enter your current password','err');return}
+  if(!newUser){toast('Enter a new username','err');return}
+  if(newUser.length<3||newUser.length>32){toast('Username must be 3–32 characters','err');return}
+  if(/\s/.test(newUser)){toast('Username cannot contain spaces','err');return}
+  if(newPassword.length<8){toast('New password must be at least 8 characters','err');return}
+  if(!/[A-Za-z]/.test(newPassword)||!/[0-9]/.test(newPassword)){toast('New password must contain a letter and a number','err');return}
+  if(newPassword!==confirmPassword){toast('New passwords do not match','err');return}
+  if(submit)submit.disabled=true;
   try{
-    const r=await authF('/api/change-credentials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password:cur,new_username:user,new_password:nw})});
+    const r=await authF('/api/change-credentials',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        current_username:currentUser,
+        current_password:currentPassword,
+        new_username:newUser,
+        new_password:newPassword
+      })
+    });
     const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||'Error');
-    toast('Account updated successfully ✓','ok');
-    document.getElementById('cp-user').value=d.username||user;
-    ['cp-cur','cp-new','cp-cf'].forEach(id=>document.getElementById(id).value='');
+    if(!r.ok)throw new Error(d.detail||'Credential update failed');
+    toast('Admin credentials updated ✓','ok');
+    document.getElementById('cp-current-user').value=d.username||newUser;
+    ['cp-current-password','cp-new-user','cp-new-password','cp-confirm-password'].forEach(id=>{
+      const field=document.getElementById(id);if(field)field.value='';
+    });
     checkPwStrength('');
   }catch(e){toast('✗ '+e.message,'err')}
+  finally{if(submit)submit.disabled=false}
 }
 async function changePw(){ return changeCredentials(); }
 function togglePwField(id,btn){
@@ -2358,12 +2459,12 @@ function checkPwStrength(val){
   const segs=document.querySelectorAll('#pw-strength-bar .pw-strength-seg');
   const label=document.getElementById('pw-strength-label');
   const reqLen=document.getElementById('req-len'),reqNum=document.getElementById('req-num'),reqCase=document.getElementById('req-case');
-  const hasLen=val.length>=4,hasNum=/\d/.test(val),hasCase=/[a-z]/.test(val)&&/[A-Z]/.test(val),hasLong=val.length>=8;
+  const hasLen=val.length>=8,hasNum=/[0-9]/.test(val),hasCase=/[A-Za-z]/.test(val),hasLong=val.length>=12;
   reqLen.classList.toggle('met',hasLen);
   reqNum.classList.toggle('met',hasNum);
   reqCase.classList.toggle('met',hasCase);
   let score=0;if(hasLen)score++;if(hasNum)score++;if(hasCase)score++;if(hasLong)score++;
-  const colors=['#EF4444','#F59E0B','#3B82F6','#10B981'],labels=['Very weak','Weak','Medium','Strong'];
+  const colors=['#EF4444','#F59E0B','#3B82F6','#10B981'],labels=['Very weak','Weak','Good','Strong'];
   segs.forEach((s,i)=>{s.style.background=i<score?colors[Math.max(0,score-1)]:'rgba(100,116,139,.2)'});
   if(val.length===0){label.innerHTML='<i class="ti ti-shield"></i> Password strength';return}
   label.innerHTML=`<i class="ti ti-shield-check" style="color:${colors[Math.max(0,score-1)]}"></i> ${labels[Math.max(0,score-1)]}`;
