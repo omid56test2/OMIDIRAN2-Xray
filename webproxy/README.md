@@ -88,9 +88,13 @@ the hosting ingress and WebSocket upgrades enabled. Nginx explicitly forwards th
 canonical detected public hostname in both `Host` and `X-Forwarded-Host`;
 the reference relay validates `Host` against its configured public hostname,
 so passing an ingress node hostname would cause bridge requests to be rejected.
-The relay then forwards normal dashboard paths to the private panel app. The same
-canonical hostname is also exported as `PUBLIC_HOSTNAME` and used by the panel
-for all four Xray links and subscription URLs.
+To keep the dashboard available while user profiles are applied, Nginx sends normal
+panel pages and management API requests directly to the private loopback FastAPI
+listener. Only `/?bridge=...` and the relay's `/api/v1/` carrier endpoints pass
+through the Telegram relay. The panel and relay remain behind the single public
+Nginx listener; the application port is never exposed publicly. The same canonical
+hostname is also exported as `PUBLIC_HOSTNAME` and used by the panel for all four
+Xray links and subscription URLs.
 
 ## Panel integration
 
