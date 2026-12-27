@@ -60,7 +60,7 @@ ARG XRAY_VERSION=v26.12.22
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl tzdata unzip nginx bash libssl3 zlib1g \
+        ca-certificates curl tzdata unzip nginx bash iproute2 libssl3 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
