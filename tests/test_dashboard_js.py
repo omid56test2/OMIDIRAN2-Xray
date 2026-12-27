@@ -58,16 +58,25 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("resetUserUsage", DASHBOARD_HTML)
         self.assertIn("deleteUserGroup", DASHBOARD_HTML)
         self.assertIn("openEditUser", DASHBOARD_HTML)
+        actions_start = DASHBOARD_HTML.index('<div class="user-card-actions">')
+        actions_end = DASHBOARD_HTML.index("</div></article>", actions_start)
+        actions = DASHBOARD_HTML[actions_start:actions_end]
         action_order = [
-            DASHBOARD_HTML.index('onclick="copyUserSubscription('),
-            DASHBOARD_HTML.index('onclick="showUserSubscriptionQR('),
-            DASHBOARD_HTML.index('onclick="openUserSubscription('),
-            DASHBOARD_HTML.index('onclick="toggleUserActive('),
-            DASHBOARD_HTML.index('onclick="openEditUser('),
-            DASHBOARD_HTML.index('onclick="resetUserUsage('),
-            DASHBOARD_HTML.index('onclick="deleteUserGroup('),
+            actions.index('onclick="openUserSubscription('),
+            actions.index('onclick="copyUserSubscription('),
+            actions.index('onclick="showUserSubscriptionQR('),
+            actions.index('onclick="openEditUser('),
+            actions.index('onclick="resetUserUsage('),
+            actions.index('onchange="toggleUserActive('),
+            actions.index('onclick="deleteUserGroup('),
         ]
         self.assertEqual(action_order, sorted(action_order))
+        self.assertIn('role="switch"', actions)
+        self.assertIn('class="user-status-switch"', actions)
+        self.assertIn('class="user-switch-track"', actions)
+        self.assertNotIn('onclick="toggleUserActive(', actions)
+        self.assertIn('ti ti-refresh', actions)
+        self.assertIn(".user-status-switch input:checked + .user-switch-track", DASHBOARD_HTML)
         self.assertNotIn("openEditLink(", DASHBOARD_HTML)
         self.assertNotIn("toggleActive(", DASHBOARD_HTML)
         self.assertNotIn("resetUsage(", DASHBOARD_HTML)
