@@ -347,6 +347,8 @@ class RelaySession:
         *,
         on_bytes: Optional[BytesCallback] = None,
         is_authorized: Optional[Callable[[str], bool]] = None,
+        reserve_pending: Optional[Callable[[int, int], bool]] = None,
+        release_pending: Optional[Callable[[int, int], None]] = None,
     ):
         self.token = token
         self.user_id = str(user_id)
