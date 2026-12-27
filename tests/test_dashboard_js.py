@@ -56,6 +56,8 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn('id="nl-create-submit"', form)
 
     def test_user_editor_contains_account_fields_but_no_inbound_tuning(self):
+        self.assertIn('<label>Username</label><input class="fi" id="el-label"', DASHBOARD_HTML)
+        self.assertNotIn('<label>Title</label><input class="fi" id="el-label"', DASHBOARD_HTML)
         self.assertIn('id="el-client-uuid"', DASHBOARD_HTML)
         self.assertIn('id="el-token"', DASHBOARD_HTML)
         self.assertIn('id="el-exp"', DASHBOARD_HTML)
