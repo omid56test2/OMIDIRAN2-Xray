@@ -6,10 +6,10 @@ Base: `xray-migration`
 ## Current branch implementation status
 
 - Persistent `inbounds` state and deterministic migration are implemented. Existing user UUIDs, Trojan passwords, subscription tokens, quotas, expiry dates and traffic counters are preserved.
-- The panel has separate Inbounds and Users sections and authenticated `/api/inbounds` and `/api/users` APIs. Legacy `/api/links` and public subscription paths remain available.
-- For VLESS/VMess/Trojan WebSocket profiles, Xray Core dynamically creates private loopback listeners and reconciles each user's access using HandlerService. New listeners do not move existing listener ports.
+- The panel has separate Inbounds and Users sections and authenticated `/api/inbounds` and `/api/users` APIs. New Inbounds are restricted to four protocol choices: VLESS, VMess, Trojan and Shadowsocks, all over WebSocket. Existing XHTTP records remain readable for backwards compatibility but are no longer selectable for new Inbounds. Legacy `/api/links` and public subscription paths remain available.
+- For VLESS/VMess/Trojan WebSocket profiles, Xray Core dynamically creates private loopback listeners and reconciles each user's access using HandlerService. Shadowsocks uses classic AEAD (`aes-256-gcm`) with per-user credentials and is being validated separately; do not enable it for production until its client-to-echo smoke test passes. New listeners do not move existing listener ports.
 - All public profiles still use the current Altare HTTPS/443 ingress. The port shown in an Inbound profile is the shared public edge port, not the private Xray listener port.
-- XHTTP remains on the existing Python adapter. HTTPUpgrade and Telegram WEB are not enabled or advertised as supported.
+- Legacy XHTTP remains on the existing Python adapter. HTTPUpgrade and Telegram WEB are not enabled or advertised as supported.
 - This is still a draft feature branch. Nothing has been merged to `xray-migration`, no release image has been published from this branch, and no Altare service or `/data` volume has been changed.
 ## Product goals
 
