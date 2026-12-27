@@ -56,6 +56,15 @@ Do **not** create public mappings for the relay/admin, panel, MTProxy, or stats
 ports. The defaults are internal only: panel `8100`, relay `8080`, relay
 admin `8081`, MTProxy backend `2398`, and MTProxy stats `8888`.
 
+**MTProxy networking caveat:** the stock official MTProxy command-line backend
+binds its listener to all container interfaces; the profile's `backend` address
+uses loopback to reach it, but that does not change the daemon's bind address.
+This image deliberately publishes only the single gateway `PORT`. The hosting
+platform must route only that port and must not expose arbitrary container
+ports or add public TCP routes for `2398` or `8888`. If your host cannot enforce
+a single published service port, do not enable this relay stack there until an
+isolated backend network or host firewall is available.
+
 The domain must reach the container gateway at `PORT`, with TLS terminated by
 the hosting ingress and WebSocket upgrades enabled. The gateway forwards all
 paths through the relay; the relay then forwards normal dashboard paths to the
