@@ -296,7 +296,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         created = await main.create_user(make_request({
             "inbound_ids": list(BUILTIN_INBOUND_IDS),
             "email": "Before edit",
-            "custom_uid": "before-tag",
+            "client_uuid": "Before-ID-5090",
             "limit_value": 2,
             "limit_unit": "GB",
             "expires_days": 14,
@@ -310,7 +310,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         await main.update_link(first_profile_id, make_request({
             "label": "After edit",
-            "custom_uid": "telegram-77-iran5090",
+            "client_uuid": "After-ID-5090",
             "note": "shared note",
             "limit_value": 7,
             "limit_unit": "GB",
@@ -329,7 +329,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(grouped), 4)
         self.assertEqual({link["label"] for link in grouped}, {"After edit"})
-        self.assertEqual({link["custom_uid"] for link in grouped}, {"telegram-77-iran5090"})
+        self.assertEqual({link["client_uuid"] for link in grouped}, {"After-ID-5090"})
         self.assertEqual({link["sub_token"] for link in grouped}, {"OMID-UPDATED"})
         self.assertEqual({link["note"] for link in grouped}, {"shared note"})
         self.assertEqual({link["limit_bytes"] for link in grouped}, {7 * 1024 ** 3})
@@ -342,37 +342,13 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({link["up_bytes"] for link in grouped}, {0})
         self.assertEqual({link["down_bytes"] for link in grouped}, {0})
 
-    async def test_custom_uid_must_be_unique_between_logical_users(self):
-        first = await main.create_user(make_request({
+    async def test_legacy_stats_tag_input_is_ignored_for_new_users(self):
+        created = await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws"],
-            "email": "First",
+            "email": "No stats tag",
             "custom_uid": "telegram-100-iran5090",
         }))
-        second = await main.create_user(make_request({
-            "inbound_ids": ["builtin-shadowsocks-ws"],
-            "email": "Second",
-            "custom_uid": "telegram-200-iran5090",
-        }))
-
-        with self.assertRaises(HTTPException) as duplicate_create:
-            await main.create_user(make_request({
-                "inbound_ids": ["builtin-vmess-ws"],
-                "email": "Duplicate",
-                "custom_uid": "TELEGRAM-100-IRAN5090",
-            }))
-        self.assertEqual(duplicate_create.exception.status_code, 409)
-
-        with self.assertRaises(HTTPException) as duplicate_edit:
-            await main.update_link(
-                first["profiles"][0]["uuid"],
-                make_request({"custom_uid": "telegram-200-iran5090"}),
-            )
-        self.assertEqual(duplicate_edit.exception.status_code, 409)
-
-        first_link = main.LINKS[first["profiles"][0]["uuid"]]
-        second_link = main.LINKS[second["profiles"][0]["uuid"]]
-        self.assertEqual(first_link["custom_uid"], "telegram-100-iran5090")
-        self.assertEqual(second_link["custom_uid"], "telegram-200-iran5090")
+        self.assertEqual(created["profiles"][0].get("custom_uid", ""), "")
 
     async def test_shared_user_subscription_returns_every_active_protocol(self):
         created = await main.create_user(make_request({
