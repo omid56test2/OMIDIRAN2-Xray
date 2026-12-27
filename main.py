@@ -689,8 +689,20 @@ async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
         changed = current_text != desired_text
         if changed:
             await asyncio.to_thread(_write_webproxy_profiles_sync, profile_path, payload)
-            if reload_runtime:
+
+        # A failed reload leaves profiles.json updated but the runtime on the
+        # previous secret set. Remember that divergence and retry even when the
+        # next request produces byte-for-byte identical JSON.
+        global WEBPROXY_RUNTIME_DIRTY
+        needs_reload = bool(reload_runtime and (changed or WEBPROXY_RUNTIME_DIRTY))
+        if needs_reload:
+            try:
                 await asyncio.to_thread(_request_webproxy_supervisor_reload_sync)
+            except Exception:
+                WEBPROXY_RUNTIME_DIRTY = True
+                raise
+            else:
+                WEBPROXY_RUNTIME_DIRTY = False
         return True
 
 
@@ -727,30 +739,40 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
             raise HTTPException(status_code=503, detail="Telegram Web Proxy relay is not configured or ready.")
     async with WEBPROXY_MUTATION_LOCK:
         async with WEBPROXY_ASSIGNMENTS_LOCK:
-            previous = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
+            original_assignment = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
             if assigned:
-                if not previous.get("secret"):
-                    previous = {
-                        "secret": secrets.token_hex(16),
-                        "label": str(user_links[0].get("label") or "User")[:60],
-                        "assigned_at": datetime.now().astimezone().isoformat(),
-                    }
-                WEBPROXY_ASSIGNMENTS[user_id] = previous
+                if original_assignment.get("secret"):
+                    return
+                next_assignment = {
+                    "secret": secrets.token_hex(16),
+                    "label": str(user_links[0].get("label") or "User")[:60],
+                    "assigned_at": datetime.now().astimezone().isoformat(),
+                }
+                WEBPROXY_ASSIGNMENTS[user_id] = next_assignment
             else:
+                if not original_assignment:
+                    return
                 WEBPROXY_ASSIGNMENTS.pop(user_id, None)
-        await save_state()
+
         try:
-            # This call also waits for the relay/MTProxy children to acknowledge
-            # that the new secret set has been loaded.
+            await save_state()
+            # This call waits for the relay/MTProxy children to acknowledge
+            # the exact profile set before the API reports success.
             await sync_webproxy_profile_file(reload_runtime=True)
         except Exception as exc:
+            # Restore the actual pre-operation state. Keep this snapshot
+            # separate from the newly generated assignment so failed creates
+            # cannot leave an invisible/orphaned Web Proxy assignment behind.
             async with WEBPROXY_ASSIGNMENTS_LOCK:
-                if previous:
-                    WEBPROXY_ASSIGNMENTS[user_id] = previous
+                if original_assignment:
+                    WEBPROXY_ASSIGNMENTS[user_id] = original_assignment
                 else:
                     WEBPROXY_ASSIGNMENTS.pop(user_id, None)
             await save_state()
             try:
+                # The profile file may already contain the failed desired
+                # state. WEBPROXY_RUNTIME_DIRTY forces a real runtime reload
+                # even if the restored file now compares equal on a retry.
                 await sync_webproxy_profile_file(reload_runtime=True)
             except Exception:
                 logger.exception("Could not restore Telegram WEB Proxy profiles after a failed update.")
@@ -874,6 +896,8 @@ WEBPROXY_ASSIGNMENTS: dict[str, dict] = {}
 WEBPROXY_ASSIGNMENTS_LOCK = asyncio.Lock()
 WEBPROXY_RUNTIME_LOCK = asyncio.Lock()
 WEBPROXY_MUTATION_LOCK = asyncio.Lock()
+# True when profiles.json is newer than the running relay/MTProxy processes.
+WEBPROXY_RUNTIME_DIRTY = False
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
@@ -3590,7 +3614,8 @@ async def get_user_webproxy(user_id: str, _=Depends(require_auth)):
 
 @app.patch("/api/users/{user_id}")
 async def update_user(user_id: str, request: Request, token=Depends(require_auth)):
-    """Update shared settings for the logical user through any one profile."""
+    """Update shared settings and optional WEB Proxy assignment in one save."""
+    body = await request.json()
     async with LINKS_LOCK:
         profile_ids = [
             uid for uid, link in LINKS.items()
@@ -3600,13 +3625,28 @@ async def update_user(user_id: str, request: Request, token=Depends(require_auth
         profile_ids = [user_id]
     if not profile_ids:
         raise HTTPException(status_code=404, detail="User not found")
+
     # update_link propagates shared settings to all profiles in the group,
-    # while activity and traffic counters remain per-profile. Refresh the relay
-    # profile set as quotas, expiry, or active status change.
+    # while activity and traffic counters remain per-profile.
     result = await update_link(profile_ids[0], request, token)
+
     async with WEBPROXY_ASSIGNMENTS_LOCK:
         has_webproxy = user_id in WEBPROXY_ASSIGNMENTS
-    if has_webproxy and webproxy_runtime_configured():
+
+    if "webproxy_enabled" in body:
+        desired_webproxy = bool(body.get("webproxy_enabled"))
+        if desired_webproxy != has_webproxy:
+            await _set_user_webproxy_assignment(user_id, desired_webproxy)
+        elif has_webproxy and webproxy_runtime_configured():
+            # Refresh the profile only when an assignment already exists; the
+            # desired checkbox state is already satisfied.
+            try:
+                await sync_webproxy_profile_file(reload_runtime=True)
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+    elif has_webproxy and webproxy_runtime_configured():
+        # Backwards compatibility for older clients that do not send the
+        # combined webproxy_enabled field.
         try:
             await sync_webproxy_profile_file(reload_runtime=True)
         except Exception as exc:
