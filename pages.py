@@ -2137,8 +2137,10 @@ async function loadLinks(){
 async function createLink(){
   const label=document.getElementById('nl-label').value.trim();
   const client_uuid=document.getElementById('nl-client-uuid').value.trim();
-  const inbound_ids=Array.from(document.querySelectorAll('input[name="nl-inbounds"]:checked')).map(input=>input.value);
-  if(!inbound_ids.length){toast('Select at least one Inbound','err');return;}
+  const selectedInboundIds=Array.from(document.querySelectorAll('input[name="nl-inbounds"]:checked')).map(input=>input.value);
+  const webproxy_enabled=selectedInboundIds.includes(TELEGRAM_WEBPROXY_INBOUND_ID);
+  const inbound_ids=selectedInboundIds.filter(id=>id!==TELEGRAM_WEBPROXY_INBOUND_ID);
+  if(!inbound_ids.length){toast('Select at least one Xray Inbound. Telegram Web Proxy is an additional service.','err');return;}
   const val=document.getElementById('nl-val').value;
   const unit=document.getElementById('nl-unit').value;
   const exp=document.getElementById('nl-exp').value;
@@ -2149,7 +2151,7 @@ async function createLink(){
   const sub_token=document.getElementById('nl-token').value.trim();
   try{
     const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      inbound_ids,email:label,client_uuid,limit_value:val||0,limit_unit:unit,
+      inbound_ids,webproxy_enabled,email:label,client_uuid,limit_value:val||0,limit_unit:unit,
       expires_days:exp||0,note,ip_limit,speed_limit_value,speed_limit_unit,sub_token
     })});
     const d=await r.json().catch(()=>({}));
@@ -2187,20 +2189,23 @@ function renderEditInboundChoices(inbounds, selectedIds){
     box.innerHTML='<div class="user-inbound-loading">No built-in Inbounds are available.</div>';
     return;
   }
-  box.innerHTML=inbounds.map(inb=>`
-    <label class="user-inbound-choice">
-      <input type="checkbox" name="el-inbounds" value="${esc(inb.id)}" ${selected.has(inb.id)?'checked':''} onchange="syncEditInboundSelectAll()">
-      <span>${esc(inb.remark||inb.protocol)}</span>
-    </label>`
-  ).join('');
+  box.innerHTML=inbounds.map(inb=>{
+    const isWebProxy=inb.id===TELEGRAM_WEBPROXY_INBOUND_ID;
+    const checked=selected.has(inb.id);
+    const unavailable=isWebProxy&&!checked&&(!inb.enabled||!inb.configured||!inb.ready);
+    const hint=isWebProxy&&!inb.active?(' · '+String(inb.status||'Unavailable')):'';
+    return '<label class="user-inbound-choice '+(isWebProxy?'user-inbound-choice-webproxy':'')+'">'+
+      '<input type="checkbox" name="el-inbounds" value="'+esc(inb.id)+'" '+(checked?'checked':'')+' '+(unavailable?'disabled':'')+' onchange="syncEditInboundSelectAll()">'+
+      '<span>'+esc(inb.remark||inb.protocol)+esc(hint)+'</span></label>';
+  }).join('');
   syncEditInboundSelectAll();
 }
 function toggleEditInboundSelectAll(checked){
-  document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]').forEach(input=>{input.checked=!!checked;});
+  document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]').forEach(input=>{if(!input.disabled)input.checked=!!checked;});
   syncEditInboundSelectAll();
 }
 function syncEditInboundSelectAll(){
-  const inputs=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]'));
+  const inputs=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]')).filter(input=>!input.disabled);
   const all=document.getElementById('el-select-all');
   if(!all)return;
   const checked=inputs.filter(input=>input.checked).length;
@@ -2280,7 +2285,9 @@ function openEditUser(userId){
   document.getElementById('el-iplimit').value=l.ip_limit||0;
   if(!l.speed_limit_bytes){document.getElementById('el-speed').value='0';document.getElementById('el-speed-unit').value='MBIT';}
   else{document.getElementById('el-speed').value=(l.speed_limit_bytes*8/1024/1024).toFixed(2);document.getElementById('el-speed-unit').value='MBIT';}
-  renderEditInboundChoices(allInboundsList,profiles.map(profile=>profile.inbound_id).filter(Boolean));
+  const assignedInboundIds=profiles.map(profile=>profile.inbound_id).filter(Boolean);
+  if(profiles.some(profile=>profile.webproxy_assigned))assignedInboundIds.push(TELEGRAM_WEBPROXY_INBOUND_ID);
+  renderEditInboundChoices(allInboundsList,assignedInboundIds);
   openModal('modal-edit-link');
 }
 async function saveEditLink(){
@@ -2299,8 +2306,11 @@ async function saveEditLink(){
   if(Number.isFinite(expInput)&&expInput>=0)body.expires_days=expInput;
   const profiles=allLinksList.filter(profile=>(profile.user_id||profile.user_group_id||profile.uuid)===userId);
   const currentIds=new Set(profiles.map(profile=>profile.inbound_id).filter(Boolean));
-  const selectedIds=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]:checked')).map(input=>input.value);
-  if(!selectedIds.length){toast('Select at least one Inbound for this User.','err');return;}
+  const allSelectedIds=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]:checked')).map(input=>input.value);
+  const webProxySelected=allSelectedIds.includes(TELEGRAM_WEBPROXY_INBOUND_ID);
+  const selectedIds=allSelectedIds.filter(id=>id!==TELEGRAM_WEBPROXY_INBOUND_ID);
+  const currentWebProxy=profiles.some(profile=>profile.webproxy_assigned);
+  if(!selectedIds.length){toast('Select at least one Xray Inbound for this User.','err');return;}
   const selectedSet=new Set(selectedIds);
   try{
     const r=await authF('/api/users/'+encodeURIComponent(userId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -2321,6 +2331,11 @@ async function saveEditLink(){
       const removeResponse=await authF('/api/users/'+encodeURIComponent(userId)+'/inbounds/'+encodeURIComponent(inboundId),{method:'DELETE'});
       const removeData=await removeResponse.json().catch(()=>({}));
       if(!removeResponse.ok)throw new Error(removeData.detail||'Could not remove an Inbound');
+    }
+    if(webProxySelected!==currentWebProxy){
+      const webResponse=await authF('/api/users/'+encodeURIComponent(userId)+'/webproxy',{method:webProxySelected?'POST':'DELETE'});
+      const webData=await webResponse.json().catch(()=>({}));
+      if(!webResponse.ok)throw new Error(webData.detail||'Could not update Telegram Web Proxy assignment');
     }
     closeModal('modal-edit-link');
     toast('User and Inbounds updated ✓','ok');
