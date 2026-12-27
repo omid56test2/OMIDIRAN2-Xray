@@ -1055,6 +1055,7 @@ def _edit_menu_kb(uid: str):
          {"text": "🚀 سرعت", "callback_data": f"e:speed:{uid}"}],
         [{"text": "👥 آی‌پی", "callback_data": f"e:iplimit:{uid}"},
          {"text": "🔑 Sub Token", "callback_data": f"e:token:{uid}"}],
+        [{"text": "🏷 Xray UID", "callback_data": f"e:uid:{uid}"}],
     ]
     if LINKS.get(uid, {}).get("inbound_id") not in BUILTIN_INBOUND_IDS:
         rows.extend([
@@ -1557,6 +1558,9 @@ async def _handle_message(msg: dict):
         try:
             if field == "label":
                 updated = await update_link_field(uid, "label", text[:60] or link.get("label"))
+            elif field == "custom_uid":
+                custom_uid = "" if text.strip() == "-" else text[:64]
+                updated = await update_link_field(uid, "custom_uid", custom_uid)
             elif field == "quota_custom":
                 p = _parse_volume_text(text)
                 if p is None:
@@ -2228,6 +2232,9 @@ async def _handle_callback(cb: dict):
 
     # ── ویرایش: پروتکل/ترنسپورت ────────────────────────────────────────
     if data.startswith("e:protocol:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2239,6 +2246,9 @@ async def _handle_callback(cb: dict):
         ); return
 
     if data.startswith("epfamily:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         _, family, uid = data.split(":", 2)
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2251,6 +2261,9 @@ async def _handle_callback(cb: dict):
         ); return
 
     if data.startswith("eptrans:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         _, family, transport, uid = data.split(":", 3)
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2269,6 +2282,16 @@ async def _handle_callback(cb: dict):
                     _link_detail_kb(uid, u["active"])); return
 
     # ── ویرایش: Sub Token ───────────────────────────────────────────────
+    if data.startswith("e:uid:"):
+        uid = data.split(":", 2)[2]
+        if uid not in LINKS:
+            await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
+        _pending[chat_id] = {"action":"edit_text","uid":uid,"field":"custom_uid"}
+        current = LINKS[uid].get("custom_uid") or "—"
+        await _edit(chat_id, message_id,
+            f"🏷 UID فعلی Xray Stats: <code>{current}</code>\n\nUID دلخواه جدید را بفرست؛ برای پاک کردن، <code>-</code> ارسال کن.",
+            _edit_cancel_kb(uid)); return
+
     if data.startswith("e:token:"):
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
@@ -2282,6 +2305,9 @@ async def _handle_callback(cb: dict):
 
     # ── ویرایش: Fingerprint ─────────────────────────────────────────────
     if data.startswith("e:fp:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2289,6 +2315,9 @@ async def _handle_callback(cb: dict):
         await _edit(chat_id, message_id, f"🎭 فعلی: <b>{cur}</b>", _fp_presets_kb(uid)); return
 
     if data.startswith("efp:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         _, fp, uid = data.split(":", 2)
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2299,6 +2328,9 @@ async def _handle_callback(cb: dict):
 
     # ── ویرایش: ALPN ────────────────────────────────────────────────────
     if data.startswith("e:alpn:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2306,6 +2338,9 @@ async def _handle_callback(cb: dict):
         await _edit(chat_id, message_id, f"🔤 فعلی: <b>{cur}</b>", _alpn_presets_kb(uid)); return
 
     if data.startswith("ealpn:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         parts = data.split(":", 2)
         code, uid = parts[1], parts[2]
         if uid not in LINKS:
@@ -2321,6 +2356,9 @@ async def _handle_callback(cb: dict):
                     _link_detail_kb(uid, u["active"])); return
 
     if data.startswith("e:alpn_custom:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2330,6 +2368,9 @@ async def _handle_callback(cb: dict):
 
     # ── ویرایش: پورت ────────────────────────────────────────────────────
     if data.startswith("e:port:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2337,6 +2378,9 @@ async def _handle_callback(cb: dict):
         await _edit(chat_id, message_id, f"🔌 فعلی: <b>{cur}</b>", _port_presets_kb(uid)); return
 
     if data.startswith("ep:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         _, p, uid = data.split(":", 2); p = int(p)
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2345,6 +2389,9 @@ async def _handle_callback(cb: dict):
                     _link_detail_kb(uid, u["active"])); return
 
     if data.startswith("e:port_custom:"):
+        if uid in LINKS and LINKS[uid].get("inbound_id") in BUILTIN_INBOUND_IDS:
+            await _answer_cb(cb_id, "این تنظیمات متعلق به Inbound ثابت است و قابل تغییر نیست.", alert=True)
+            return
         uid = data.split(":", 2)[2]
         if uid not in LINKS:
             await _edit(chat_id, message_id, "پیدا نشد.", _main_menu_kb()); return
@@ -2657,6 +2704,13 @@ async def _handle_callback(cb: dict):
             await _edit(chat_id, message_id, _wizard_summary(wd), _wizard_confirm_kb()); return
 
         if data == "w:confirm" and step == "confirm":
+            custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(wd.get("custom_uid") or "")).strip()[:64]
+            if custom_uid and any(
+                str(existing.get("custom_uid") or "").casefold() == custom_uid.casefold()
+                for existing in LINKS.values()
+            ):
+                await _answer_cb(cb_id, "این UID قبلاً برای کاربر دیگری استفاده شده؛ یک UID دیگر انتخاب کن.", alert=True)
+                return
             ed = wd.get("expires_days", 0)
             exp = (datetime.now() + timedelta(days=ed)).isoformat() if ed > 0 else None
             uid, link = await make_link(
