@@ -254,6 +254,8 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.original_inbounds = dict(main.INBOUNDS)
         self.original_assignments = dict(main.WEBPROXY_ASSIGNMENTS)
         self.original_dirty = main.WEBPROXY_RUNTIME_DIRTY
+        self.original_total_bytes = main.stats.get("total_bytes", 0)
+        self.original_hourly_traffic = dict(main.hourly_traffic)
         main.LINKS.clear()
         main.INBOUNDS.clear()
         main.WEBPROXY_ASSIGNMENTS.clear()
@@ -276,6 +278,9 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
         main.WEBPROXY_ASSIGNMENTS.clear()
         main.WEBPROXY_ASSIGNMENTS.update(self.original_assignments)
         main.WEBPROXY_RUNTIME_DIRTY = self.original_dirty
+        main.stats["total_bytes"] = self.original_total_bytes
+        main.hourly_traffic.clear()
+        main.hourly_traffic.update(self.original_hourly_traffic)
 
     async def test_native_user_assignment_never_requests_supervisor_reload(self):
         with patch.dict(os.environ, {
