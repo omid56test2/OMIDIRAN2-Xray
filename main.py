@@ -3093,7 +3093,7 @@ async def delete_link(uid: str, _=Depends(require_auth)):
 # ── Inbounds / Users API (backward-compatible facade over existing links) ────
 @app.get("/api/inbounds")
 async def list_inbounds(request: Request, _=Depends(require_auth)):
-    """Return exactly the four system-managed WebSocket Inbounds."""
+    """Return the four Xray Inbounds plus the system-managed Telegram WEB proxy."""
     async with INBOUNDS_LOCK:
         inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
     async with LINKS_LOCK:
@@ -3137,7 +3137,7 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
             "active": any(is_link_allowed(user) for user in group_profiles),
         })
     webproxy_users.sort(key=lambda item: item["label"].casefold())
-    hostname = webproxy_public_hostname() or host
+    hostname = webproxy_public_hostname()
     configured = webproxy_runtime_configured()
     ready = await webproxy_runtime_ready() if configured else False
     desired_enabled = bool(webproxy_inbound.get("enabled", True))
@@ -3155,7 +3155,7 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
         "public_host": hostname,
         "public_port": 443,
         "internal_port": internal_port,
-        "bridge_url": f"https://{hostname}/",
+        "bridge_url": f"https://{hostname}/" if hostname else "",
         "configured": configured,
         "ready": ready,
         "enabled": desired_enabled,
