@@ -1,0 +1,24 @@
+{
+  "inbounds": [
+    {
+      "tag": "omid-trojan-smoke",
+      "listen": "127.0.0.1",
+      "port": 10003,
+      "protocol": "trojan",
+      "settings": {
+        "clients": [
+          {
+            "password": "omid-smoke-trojan-secret",
+            "email": "omid-smoke-trojan",
+            "level": 0
+          }
+        ]
+      },
+      "streamSettings": {
+        "method": "websocket",
+        "security": "none",
+        "wsSettings": { "path": "/trojan-smoke" }
+      }
+    }
+  ]
+}

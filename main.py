@@ -24,6 +24,13 @@ import httpx
 import logging
 import re
 
+from inbound_registry import (
+    create_inbound_record,
+    ensure_legacy_inbound,
+    migrate_legacy_links,
+    public_inbound,
+)
+
 # Fix __main__ vs main circular-import behavior
 import sys as _sys
 if __name__ == "__main__" and "main" not in _sys.modules:
@@ -183,13 +190,16 @@ async def lifespan(app: FastAPI):
     # Persistence must be available before the panel starts serving traffic.
     await verify_persistence()
     await load_state()
+    # Ensure a real default user + legacy VLESS WS profile exists before Xray
+    # snapshots the registry. This preserves first-run panel behavior.
+    await ensure_default_link()
 
     # Start Xray only in deployments that explicitly enable the migration.
     # The manager binds both its WS ingress and management API to loopback.
     if os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}:
         from xray_manager import XrayManager
         XRAY_MANAGER = XrayManager()
-        await XRAY_MANAGER.start(LINKS)
+        await XRAY_MANAGER.start(LINKS, INBOUNDS)
 
     await _tg_start_bot()
     autosave_task = asyncio.create_task(_autosave_loop(), name="omid-state-autosave")
@@ -359,6 +369,9 @@ async def load_state():
             _link["protocol"] = normalize_protocol(_link.get("protocol"))
             if _link.get("protocol", "").startswith("trojan-") and not _link.get("password"):
                 _link["password"] = generate_trojan_password()
+        # Add a stable inbound_id to legacy users without rotating any credential,
+        # subscription token, quota, expiry or traffic counter.
+        INBOUNDS.update(migrate_legacy_links(LINKS, data.get("inbounds", {})))
         SUBS.update(data.get("subs", {}))
         if "username" in data and str(data["username"]).strip():
             AUTH["username"] = str(data["username"]).strip()
@@ -392,9 +405,12 @@ async def save_state():
                 links_snapshot = {k: dict(v) for k, v in LINKS.items()}
             async with SUBS_LOCK:
                 subs_snapshot = {k: dict(v) for k, v in SUBS.items()}
+            async with INBOUNDS_LOCK:
+                inbounds_snapshot = {k: dict(v) for k, v in INBOUNDS.items()}
 
             data = {
                 "links": links_snapshot,
+                "inbounds": inbounds_snapshot,
                 "subs": subs_snapshot,
                 "username": AUTH["username"],
                 "password_hash": AUTH["password_hash"],
@@ -546,6 +562,9 @@ hourly_traffic: dict = defaultdict(int)
 http_client: httpx.AsyncClient | None = None
 LINKS: dict = {}
 LINKS_LOCK = asyncio.Lock()
+INBOUNDS: dict[str, dict] = {}
+INBOUNDS_LOCK = asyncio.Lock()
+INBOUND_ASSIGN_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
@@ -580,7 +599,7 @@ def normalize_protocol(value: str | None) -> str:
 
 def split_protocol(protocol: str | None) -> tuple[str, str]:
     p = normalize_protocol(protocol)
-    for family in ("vless", "vmess", "trojan"):
+    for family in ("vless", "vmess", "trojan", "shadowsocks"):
         if p == f"{family}-ws":
             return family, "ws"
         prefix = f"{family}-xhttp-"
@@ -590,7 +609,7 @@ def split_protocol(protocol: str | None) -> tuple[str, str]:
 
 def protocol_label(protocol: str | None) -> str:
     family, transport = split_protocol(protocol)
-    fam = {"vless":"VLESS", "vmess":"VMess", "trojan":"Trojan"}.get(family, family.upper())
+    fam = {"vless":"VLESS", "vmess":"VMess", "trojan":"Trojan", "shadowsocks":"Shadowsocks"}.get(family, family.upper())
     tr = "WebSocket" if transport == "ws" else f"XHTTP · {transport}"
     return f"{fam} · {tr}"
 
@@ -607,6 +626,7 @@ DEFAULT_ALPN_BY_PROTOCOL = {
     "vmess-xhttp-packet-up": "h2,http/1.1",
     "vmess-xhttp-stream-up": "h2,http/1.1",
     "trojan-ws": "http/1.1",
+    "shadowsocks-ws": "http/1.1",
     "trojan-xhttp-packet-up": "h2,http/1.1",
     "trojan-xhttp-stream-up": "h2,http/1.1",
 }
@@ -918,6 +938,32 @@ def generate_trojan_link(
     return f"trojan://{quote(password)}@{host}:{port_val}?{query}#{quote(remark)}"
 
 
+def generate_shadowsocks_link(
+    password: str,
+    host: str,
+    remark: str = "Gateway",
+    port: int = DEFAULT_PORT,
+    uid: str = "",
+) -> str:
+    """Generate a client-importable SIP002 Shadowsocks URI for v2ray-plugin.
+
+    Keep the plugin options explicit so v2rayN and compatible clients import
+    the WebSocket host, path, TLS and disabled-mux settings from the URI.
+    The public WebSocket path is also registered by the panel below.
+    """
+    method = "aes-256-gcm"
+    port_val = int(port or DEFAULT_PORT)
+    if not (MIN_PORT <= port_val <= MAX_PORT):
+        port_val = DEFAULT_PORT
+    userinfo = base64.b64encode(f"{method}:{password}".encode("utf-8")).decode("ascii").rstrip("=")
+    path = f"/ws/shadowsocks/{uid}" if uid else "/ws/shadowsocks"
+    plugin = f"v2ray-plugin;mode=websocket;host={host};path={path};tls;mux=0"
+    return (
+        f"ss://{userinfo}@{host}:{port_val}"
+        f"?plugin={quote(plugin, safe='')}#{quote(remark)}"
+    )
+
+
 def generate_vmess_link(
     uuid: str,
     host: str,
@@ -1011,6 +1057,15 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
     family, _transport = split_protocol(proto)
     remark = build_vless_remark(link)
 
+    if family == "shadowsocks":
+        return generate_shadowsocks_link(
+            password=(link.get("ss_password") or "").strip(),
+            host=host,
+            remark=remark,
+            port=link.get("port") or DEFAULT_PORT,
+            uid=uid,
+        )
+
     if family == "vmess":
         return generate_vmess_link(
             uid, host, remark=remark,
@@ -1073,6 +1128,10 @@ def is_link_expired(link: dict) -> bool:
 
 def is_link_allowed(link: dict | None) -> bool:
     if link is None:
+        return False
+    inbound_id = str(link.get("inbound_id") or "")
+    inbound = INBOUNDS.get(inbound_id) if inbound_id else None
+    if inbound is not None and not inbound.get("enabled", True):
         return False
     if not link.get("active", True):
         return False
@@ -1189,6 +1248,10 @@ async def ensure_default_link():
                     "speed_limit_bytes": DEFAULT_SPEED_LIMIT,
                     "sub_token": "OMIDIRAN",  # Default custom subscription token
                 }
+                async with INBOUNDS_LOCK:
+                    LINKS[uid]["inbound_id"] = ensure_legacy_inbound(
+                        INBOUNDS, DEFAULT_PROTOCOL, DEFAULT_PORT
+                    )
                 created = True
         _default_link_created = True
 
@@ -1733,6 +1796,7 @@ async def make_link(
     ip_limit: int = 0,
     speed_limit_bytes: int = 0,
     sub_token: str = "",
+    inbound_id: str | None = None,
 ) -> tuple[str, dict]:
     protocol = normalize_protocol(protocol)
     fingerprint = (fingerprint or DEFAULT_FINGERPRINT).strip().lower()
@@ -1740,10 +1804,27 @@ async def make_link(
         fingerprint = DEFAULT_FINGERPRINT
     if not (MIN_PORT <= port <= MAX_PORT):
         port = DEFAULT_PORT
-    uid = generate_uuid()
-    trojan_password = generate_trojan_password() if split_protocol(protocol)[0] == "trojan" else ""
-    async with LINKS_LOCK:
-        LINKS[uid] = {
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            if inbound_id:
+                selected_inbound = INBOUNDS.get(str(inbound_id))
+                if selected_inbound is None:
+                    raise ValueError("Inbound not found")
+                if not selected_inbound.get("enabled", True):
+                    raise ValueError("Inbound is disabled")
+                protocol = normalize_protocol(selected_inbound.get("protocol"))
+                port = int(selected_inbound.get("port") or DEFAULT_PORT)
+                fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
+                alpn = str(selected_inbound.get("alpn") or alpn)
+                inbound_id = str(selected_inbound["id"])
+            else:
+                inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
+        uid = generate_uuid()
+        protocol_family = split_protocol(protocol)[0]
+        trojan_password = generate_trojan_password() if protocol_family == "trojan" else ""
+        ss_password = generate_trojan_password() if protocol_family == "shadowsocks" else ""
+        async with LINKS_LOCK:
+            LINKS[uid] = {
             "label": (label or "New Link").strip()[:60] or "New Link",
             "limit_bytes": max(0, limit_bytes),
             "used_bytes": 0,
@@ -1755,15 +1836,18 @@ async def make_link(
             "note": (note or "").strip()[:200],
             "is_default": False,
             "sub_id": sub_id,
+            "inbound_id": inbound_id,
             "protocol": protocol,
             "password": trojan_password,
+            "ss_password": ss_password,
+            "ss_method": "aes-256-gcm" if ss_password else "",
             "fingerprint": fingerprint,
             "alpn": (alpn or "").strip()[:100],
             "port": port,
             "ip_limit": max(0, ip_limit),
             "speed_limit_bytes": max(0, speed_limit_bytes),
             "sub_token": (sub_token or "").strip(),
-        }
+            }
     if sub_id:
         async with SUBS_LOCK:
             if sub_id in SUBS:
@@ -1978,6 +2062,26 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         link = LINKS[uid]
         old_sub = link.get("sub_id")
         label = link.get("label")
+        # Protocol/transport and listener-level TLS options belong to the
+        # selected inbound. Users may only change their own quotas and limits.
+        if link.get("inbound_id"):
+            if "protocol" in body and normalize_protocol(body.get("protocol")) != normalize_protocol(link.get("protocol")):
+                raise HTTPException(status_code=400, detail="Change protocol / transport from the Inbound editor.")
+            if "port" in body:
+                try:
+                    requested_port = int(body.get("port") or DEFAULT_PORT)
+                except (TypeError, ValueError):
+                    requested_port = DEFAULT_PORT
+                if requested_port != int(link.get("port") or DEFAULT_PORT):
+                    raise HTTPException(status_code=400, detail="Change the public port from the Inbound editor.")
+            if "fingerprint" in body:
+                requested_fp = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+                if requested_fp != str(link.get("fingerprint") or DEFAULT_FINGERPRINT):
+                    raise HTTPException(status_code=400, detail="Change the fingerprint from the Inbound editor.")
+            if "alpn" in body:
+                requested_alpn = str(body.get("alpn") or "").strip()[:100]
+                if requested_alpn != str(link.get("alpn") or ""):
+                    raise HTTPException(status_code=400, detail="Change ALPN from the Inbound editor.")
         if "active" in body:
             link["active"] = bool(body["active"])
             log_activity("link", f'Config "{label}" {"enabled" if link["active"] else "disabled"}', "ok" if link["active"] else "warn")
@@ -2054,6 +2158,277 @@ async def delete_link(uid: str, _=Depends(require_auth)):
         raise HTTPException(status_code=404, detail="link not found")
     return {"ok": True, "deleted": uid}
 
+
+# ── Inbounds / Users API (backward-compatible facade over existing links) ────
+@app.get("/api/inbounds")
+async def list_inbounds(_=Depends(require_auth)):
+    async with INBOUNDS_LOCK:
+        inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
+    async with LINKS_LOCK:
+        user_snapshot = [dict(value) for value in LINKS.values()]
+    result = []
+    for inbound_id, inbound in inbound_snapshot.items():
+        linked = []
+        for user in user_snapshot:
+            if user.get("inbound_id") == inbound_id:
+                user_view = dict(user)
+                user_view["is_allowed"] = is_link_allowed(user)
+                linked.append(user_view)
+        result.append(public_inbound(inbound, linked))
+    result.sort(key=lambda item: (item.get("created_at") or "", item.get("remark") or ""), reverse=True)
+    return {
+        "inbounds": result,
+        "supported_protocols": list(PROTOCOLS),
+        "httpupgrade_available": False,
+    }
+
+
+@app.post("/api/inbounds")
+async def create_inbound(request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    try:
+        inbound = create_inbound_record(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            INBOUNDS[inbound["id"]] = dict(inbound)
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound["id"], inbound)
+        except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS.pop(inbound["id"], None)
+            logger.exception("Could not activate Xray Inbound %s", inbound["id"][:12])
+            raise HTTPException(status_code=503, detail="Xray could not activate this Inbound") from exc
+        await save_state()
+
+    log_activity("inbound", f'Inbound "{inbound["remark"]}" created', "ok")
+    return public_inbound(inbound)
+
+
+@app.patch("/api/inbounds/{inbound_id}")
+async def update_inbound(inbound_id: str, request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    allowed = {"remark", "enabled", "port", "fingerprint", "alpn"}
+    unknown = set(body) - allowed
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unsupported inbound fields: {', '.join(sorted(unknown))}")
+
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            current = INBOUNDS.get(inbound_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="inbound not found")
+            previous = dict(current)
+            inbound = current
+            if "remark" in body:
+                remark = str(body.get("remark") or "").strip()[:60]
+                if not remark:
+                    raise HTTPException(status_code=400, detail="Inbound name is required")
+                inbound["remark"] = remark
+            if "enabled" in body:
+                inbound["enabled"] = bool(body["enabled"])
+            if "port" in body:
+                try:
+                    port = int(body["port"])
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
+                if port != DEFAULT_PORT:
+                    raise HTTPException(status_code=400, detail="Only public ingress port 443 is available until independent public listeners are implemented.")
+                inbound["port"] = port
+            if "fingerprint" in body:
+                from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
+                fingerprint = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+                inbound["fingerprint"] = fingerprint if fingerprint in FINGERPRINTS else DEFAULT_FINGERPRINT
+            if "alpn" in body:
+                inbound["alpn"] = str(body.get("alpn") or "").strip()[:100]
+            inbound["updated_at"] = datetime.now().astimezone().isoformat()
+            inbound_snapshot = dict(inbound)
+
+        changed_user_fields = {
+            field: inbound_snapshot[field]
+            for field in ("port", "fingerprint", "alpn")
+            if field in body
+        }
+        if changed_user_fields:
+            async with LINKS_LOCK:
+                for user in LINKS.values():
+                    if user.get("inbound_id") == inbound_id:
+                        user.update(changed_user_fields)
+
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound_id, inbound_snapshot)
+        except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS[inbound_id] = previous
+            if changed_user_fields:
+                async with LINKS_LOCK:
+                    for user in LINKS.values():
+                        if user.get("inbound_id") == inbound_id:
+                            for field in changed_user_fields:
+                                if field in previous:
+                                    user[field] = previous[field]
+                                else:
+                                    user.pop(field, None)
+            try:
+                if XRAY_MANAGER is not None:
+                    await XRAY_MANAGER.sync_inbound(inbound_id, previous)
+            except Exception:
+                logger.exception("Could not restore Xray Inbound after failed update: %s", inbound_id[:12])
+            logger.exception("Could not update Xray Inbound %s", inbound_id[:12])
+            raise HTTPException(status_code=503, detail="Xray could not apply this Inbound update") from exc
+
+        await save_state()
+
+    log_activity("inbound", f'Inbound "{inbound_snapshot["remark"]}" updated', "info")
+    return {"ok": True, **public_inbound(inbound_snapshot)}
+
+
+@app.delete("/api/inbounds/{inbound_id}")
+async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
+    async with INBOUND_ASSIGN_LOCK:
+        async with LINKS_LOCK:
+            linked_ids = [uid for uid, user in LINKS.items() if user.get("inbound_id") == inbound_id]
+        if linked_ids:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
+            )
+        async with INBOUNDS_LOCK:
+            inbound = dict(INBOUNDS.get(inbound_id) or {})
+            if not inbound:
+                raise HTTPException(status_code=404, detail="inbound not found")
+            # Remove it from the desired state before telling Xray to remove its
+            # handler; the manager's reconciliation snapshot must not re-add it.
+            INBOUNDS.pop(inbound_id, None)
+
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound_id, None)
+        except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS[inbound_id] = inbound
+            try:
+                if XRAY_MANAGER is not None:
+                    await XRAY_MANAGER.sync_inbound(inbound_id, inbound)
+            except Exception:
+                logger.exception("Could not restore Xray Inbound after failed delete: %s", inbound_id[:12])
+            logger.exception("Could not remove Xray Inbound %s", inbound_id[:12])
+            raise HTTPException(status_code=503, detail="Xray could not remove this Inbound") from exc
+
+        await save_state()
+
+    log_activity("inbound", f'Inbound "{inbound.get("remark", inbound_id)}" deleted', "warn")
+    return {"ok": True, "deleted": inbound_id}
+
+
+@app.get("/api/users")
+async def list_users(request: Request, _=Depends(require_auth)):
+    links_response = await list_links(request, _)
+    async with INBOUNDS_LOCK:
+        inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
+    users = []
+    for link in links_response.get("links", []):
+        inbound = inbound_snapshot.get(str(link.get("inbound_id") or ""))
+        users.append({
+            **link,
+            "user_id": link["uuid"],
+            "email": link.get("label") or "",
+            "allowed": is_link_allowed(link),
+            "inbound": dict(inbound) if inbound else None,
+        })
+    return {"users": users, "count": len(users)}
+
+
+@app.post("/api/users")
+async def create_user(request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    inbound_id = str(body.get("inbound_id") or "").strip()
+    if not inbound_id:
+        raise HTTPException(status_code=400, detail="inbound_id is required")
+
+    async with INBOUNDS_LOCK:
+        selected_inbound = INBOUNDS.get(inbound_id)
+        selected_inbound = dict(selected_inbound) if selected_inbound else None
+    if selected_inbound is None:
+        raise HTTPException(status_code=404, detail="inbound not found")
+    if not selected_inbound.get("enabled", True):
+        raise HTTPException(status_code=400, detail="inbound is disabled")
+
+    try:
+        limit_value = float(body.get("limit_value") or 0)
+        expires_days = int(body.get("expires_days") or 0)
+        ip_limit = int(body.get("ip_limit") or 0)
+        speed_value = float(body.get("speed_limit_value") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Quota, expiry, IP limit and speed must be valid numbers")
+    if min(limit_value, expires_days, ip_limit, speed_value) < 0:
+        raise HTTPException(status_code=400, detail="Limits cannot be negative")
+
+    limit_unit = str(body.get("limit_unit") or "GB").upper()
+    speed_unit = str(body.get("speed_limit_unit") or "MBIT").upper()
+    limit_bytes = parse_size_to_bytes(limit_value, limit_unit) if limit_value > 0 else 0
+    speed_limit_bytes = parse_speed_to_bytes(speed_value, speed_unit) if speed_value > 0 else 0
+    expires_at = (
+        (datetime.now() + timedelta(days=expires_days)).isoformat()
+        if expires_days > 0 else None
+    )
+
+    label = str(body.get("email") or body.get("name") or "").strip()[:60]
+    if not label:
+        label = "user-" + secrets.token_hex(4)
+    sub_token_raw = str(body.get("sub_token") or "").strip()
+    token_ok, token_result = normalize_sub_token(sub_token_raw)
+    if not token_ok:
+        raise HTTPException(status_code=400, detail=token_result)
+    sub_token = token_result
+
+    try:
+        uid, link = await make_link(
+            label=label,
+            limit_bytes=limit_bytes,
+            expires_at=expires_at,
+            note=str(body.get("note") or ""),
+            sub_id=str(body.get("sub_id") or "") or None,
+            protocol=selected_inbound["protocol"],
+            fingerprint=selected_inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
+            alpn=selected_inbound.get("alpn") or "",
+            port=int(selected_inbound.get("port") or DEFAULT_PORT),
+            ip_limit=ip_limit,
+            speed_limit_bytes=speed_limit_bytes,
+            sub_token=sub_token,
+            inbound_id=inbound_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    host = get_host(request)
+    scheme = get_scheme(request)
+    sub_slug = (link.get("sub_token") or "").strip() or uid
+    return {
+        "user_id": uid,
+        "uuid": uid,
+        "email": label,
+        **link,
+        "expired": False,
+        "vless_link": vless_link_for_link(link, uid, host),
+        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+    }
+
+
+@app.patch("/api/users/{user_id}")
+async def update_user(user_id: str, request: Request, token=Depends(require_auth)):
+    return await update_link(user_id, request, token)
+
+
+@app.delete("/api/users/{user_id}")
+async def delete_user(user_id: str, token=Depends(require_auth)):
+    return await delete_link(user_id, token)
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # VLESS / VMess / Trojan WebSocket Relay
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2063,15 +2438,31 @@ def _register_ws_route():
     from relay_vmess import websocket_tunnel_vmess
     from relay_trojan import handle_trojan_ws
 
-    # Existing VLESS/VMess routes remain unchanged.
     app.add_api_websocket_route("/ws/{uuid}", websocket_tunnel)
-    app.add_api_websocket_route("/vmess/{uuid}", websocket_tunnel_vmess)
 
-    # Trojan uses the callback-based handler instead of the wrapper that imports
-    # main.py from inside relay_trojan.py. This avoids a circular-import edge
-    # case where the WebSocket endpoint can return before websocket.accept(),
-    # which FastAPI/Starlette reports as a 403 handshake rejection.
+    async def vmess_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "vmess")
+            return
+        await websocket_tunnel_vmess(websocket, uuid)
+
+    async def shadowsocks_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "shadowsocks")
+            return
+        await websocket.close(code=1011, reason="Shadowsocks Xray runtime unavailable")
+
     async def trojan_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "trojan")
+            return
+        # Backward-compatible fallback for local development without Xray Core.
         await handle_trojan_ws(
             websocket,
             uuid,
@@ -2080,7 +2471,12 @@ def _register_ws_route():
             LINKS_LOCK,
         )
 
+    app.add_api_websocket_route("/vmess/{uuid}", vmess_websocket)
     app.add_api_websocket_route("/trojan/{uuid}", trojan_websocket)
+    # New SIP002 links use the same public WebSocket path encoded in the
+    # v2ray-plugin options. Keep the older path as a backwards-compatible alias.
+    app.add_api_websocket_route("/ws/shadowsocks/{uuid}", shadowsocks_websocket)
+    app.add_api_websocket_route("/shadowsocks/{uuid}", shadowsocks_websocket)
 
 _register_ws_route()
 

@@ -22,7 +22,24 @@ Object.assign(OMID_EN_TO_FA, {
   'hours':'ساعت',
   'errors':'خطا',
   'Error':'خطا',
-  'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود'
+  'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود',
+  'Inbounds':'اینباندها',
+  'Users':'کاربران',
+  'Add Inbound':'افزودن اینباند',
+  'Inbound name':'نام اینباند',
+  'Protocol & transport':'پروتکل و ترنسپورت',
+  'Public port':'پورت عمومی',
+  'uTLS fingerprint':'اثر انگشت uTLS',
+  'Add User':'افزودن کاربر',
+  'Email / username (optional · auto-generated if empty)':'ایمیل / نام کاربری (اختیاری · در صورت خالی بودن تصادفی ساخته می‌شود)',
+  'Select an inbound':'انتخاب اینباند',
+  'No inbounds yet':'هنوز اینباندی وجود ندارد',
+  'No users yet':'هنوز کاربری وجود ندارد',
+  'Shared relay':'مسیر رله مشترک',
+  'Xray Core · private WS':'Xray Core · وب‌سوکت خصوصی',
+  'Existing XHTTP adapter':'آداپتور فعلی XHTTP',
+  'WebSocket profiles create private Xray Core listeners. XHTTP remains on the existing adapter. HTTPUpgrade and Telegram WEB need a separate ingress/relay implementation and are not enabled.':'پروفایل‌های وب‌سوکت Listener خصوصی Xray Core می‌سازند. XHTTP روی آداپتور فعلی باقی می‌ماند. HTTPUpgrade و Telegram WEB به پیاده‌سازی جداگانه‌ی ورودی و رله نیاز دارند و فعلاً فعال نیستند.'
+
 });
 
 const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)
@@ -480,7 +497,8 @@ __DASHBOARD_CSS__
   <div class="nav-wrap">
     <div class="nav-sec"><span class="nav-sec-label">PANEL</span></div>
     <div class="nav-it on" data-pg="overview"><i class="ti ti-layout-dashboard"></i><span class="nav-label">Dashboard</span></div>
-    <div class="nav-it" data-pg="links"><i class="ti ti-link-plus"></i><span class="nav-label">Configurations</span></div>
+    <div class="nav-it" data-pg="inbounds"><i class="ti ti-network"></i><span class="nav-label">Inbounds</span></div>
+    <div class="nav-it" data-pg="users"><i class="ti ti-users"></i><span class="nav-label">Users</span></div>
     <div class="nav-it" data-pg="subgroups"><i class="ti ti-folders"></i><span class="nav-label">Groups</span></div>
     <div class="nav-it" data-pg="connections"><i class="ti ti-plug-connected"></i><span class="nav-label">Connections</span></div>
     <div class="nav-sec"><span class="nav-sec-label">SYSTEM</span></div>
@@ -540,7 +558,7 @@ __DASHBOARD_CSS__
     <div class="vl-actions">
       <button class="btn btn-p" onclick="cpText('vless-main')"><i class="ti ti-copy"></i> Copy</button>
       <button class="btn btn-g" onclick="qrFor('vless-main')"><i class="ti ti-qrcode"></i> QR</button>
-      <button class="btn btn-o" onclick="navTo('links')"><i class="ti ti-link-plus"></i> Limited Config</button>
+      <button class="btn btn-o" onclick="navTo('users')"><i class="ti ti-link-plus"></i> Limited Config</button>
       <button class="btn btn-pur" onclick="navTo('subgroups')"><i class="ti ti-folders"></i> Groups</button>
     </div>
   </div>
@@ -609,24 +627,90 @@ __DASHBOARD_CSS__
     
   </div>
 </section>
-<section class="pg" id="pg-links">
+<section class="pg" id="pg-inbounds">
   <div class="topbar">
-    <div><div class="tb-title"><i class="ti ti-link-plus"></i> Configurations</div><div class="tb-sub">Create and manage configs with quota, expiry and groups</div></div>
-    <div class="tb-right"><span class="badge bg-blue" id="links-pg-cnt">0 Configurations</span></div>
+    <div><div class="tb-title"><i class="ti ti-network"></i> Inbounds</div><div class="tb-sub">Create and manage protocol / transport profiles</div></div>
+    <div class="tb-right"><span class="badge bg-blue" id="inbounds-pg-cnt">0 Inbounds</span></div>
   </div>
   <div class="create-panel">
     <div class="cp-head">
-      <div class="cp-head-icon"><i class="ti ti-square-rounded-plus"></i></div>
+      <div class="cp-head-icon"><i class="ti ti-network"></i></div>
       <div class="cp-head-text">
-        <div class="cp-head-title">Create Configuration</div>
-        <div class="cp-head-sub">Random UUID · pick quota, expiry and protocol</div>
+        <div class="cp-head-title">Add Inbound</div>
+        <div class="cp-head-sub">Choose one of four tested WebSocket protocols</div>
       </div>
     </div>
     <div class="cp-body">
       <div class="cp-row">
         <div class="cp-block">
-          <div class="cp-block-label"><i class="ti ti-id-badge-2"></i> Configuration ID</div>
-          <input class="cp-input-full" id="nl-label" placeholder="e.g. User Ali">
+          <div class="cp-block-label"><i class="ti ti-tag"></i> Inbound name</div>
+          <input class="cp-input-full" id="in-remark" placeholder="e.g. Main VLESS WS">
+        </div>
+        <div class="cp-block">
+          <div class="cp-block-label"><i class="ti ti-stack-2"></i> Protocol & transport</div>
+          <select class="cp-input-full fs" id="in-protocol">
+            <option value="vless-ws">VLESS · WebSocket</option>
+            <option value="vmess-ws">VMess · WebSocket</option>
+            <option value="trojan-ws">Trojan · WebSocket</option>
+            <option value="shadowsocks-ws">Shadowsocks · WebSocket (AEAD)</option>
+          </select>
+        </div>
+      </div>
+      <div class="cp-row mb16">
+        <div class="cp-block">
+          <div class="cp-block-label"><i class="ti ti-route"></i> Public port</div>
+          <input class="cp-input-full" id="in-port" type="number" min="443" max="443" value="443" readonly title="Current public ingress port">
+        </div>
+        <div class="cp-block">
+          <div class="cp-block-label"><i class="ti ti-fingerprint"></i> uTLS fingerprint</div>
+          <select class="cp-input-full fs" id="in-fingerprint">
+            <option value="chrome">chrome</option><option value="firefox">firefox</option>
+            <option value="safari">safari</option><option value="ios">ios</option>
+            <option value="android">android</option><option value="edge">edge</option>
+            <option value="360">360</option><option value="qq">qq</option>
+            <option value="random">random</option><option value="randomized">randomized</option>
+          </select>
+        </div>
+        <div class="cp-block">
+          <div class="cp-block-label"><i class="ti ti-antenna-bars-5"></i> ALPN</div>
+          <select class="cp-input-full fs" id="in-alpn">
+            <option value="">Protocol default</option>
+            <option value="h2,http/1.1">h2,http/1.1</option>
+            <option value="http/1.1">http/1.1</option>
+            <option value="h2">h2</option>
+          </select>
+        </div>
+      </div>
+      <div class="cp-footer">
+        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> WebSocket profiles create private Xray Core listeners. XHTTP remains on the existing adapter. HTTPUpgrade and Telegram WEB need a separate ingress/relay implementation and are not enabled.</div>
+        <button class="cp-submit-btn" onclick="createInbound()"><i class="ti ti-plus"></i> Add Inbound</button>
+      </div>
+    </div>
+  </div>
+  <div class="cfg-grid" id="inbounds-grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"></div>
+  <div class="empty" id="inbounds-empty" style="display:none"><i class="ti ti-network-off"></i><p>No inbounds yet</p></div>
+</section>
+<section class="pg" id="pg-users">
+  <div class="topbar">
+    <div><div class="tb-title"><i class="ti ti-users"></i> Users</div><div class="tb-sub">Add users to an inbound and manage their limits and subscriptions</div></div>
+    <div class="tb-right"><span class="badge bg-blue" id="links-pg-cnt">0 Users</span></div>
+  </div>
+  <div class="create-panel">
+    <div class="cp-head">
+      <div class="cp-head-icon"><i class="ti ti-square-rounded-plus"></i></div>
+      <div class="cp-head-text">
+        <div class="cp-head-title">Add User</div>
+        <div class="cp-head-sub">Choose an inbound, then set the user limits</div>
+      </div>
+    </div>
+    <div class="cp-body">
+      <div class="cp-row">
+        <div class="cp-block">
+          <div class="cp-block-label"><i class="ti ti-network"></i> Inbound</div>
+          <select class="cp-input-full fs" id="nl-inbound"><option value="">Select an inbound first</option></select>
+          <div class="cp-mini-row">
+            <input class="cp-input-full" id="nl-label" placeholder="Email / username (optional · auto-generated if empty)">
+          </div>
           <div class="cp-mini-row">
             <input class="cp-input-full" id="nl-note" placeholder="Note (optional)">
           </div>
@@ -669,7 +753,7 @@ __DASHBOARD_CSS__
           <span class="chip" onclick="setQuota(50,'GB',this)">50 GB</span>
         </div>
       </div>
-      <div class="cp-block mb16">
+      <div class="cp-block mb16" style="display:none">
         <div class="cp-block-label"><i class="ti ti-stack-2"></i> Configuration Type</div>
         <select id="nl-proto" style="display:none">
           <option value="vless-ws">VLESS / WebSocket</option>
@@ -709,7 +793,7 @@ __DASHBOARD_CSS__
           </div>
         </div>
       </div>
-      <div class="cp-block mb16">
+      <div class="cp-block mb16" style="display:none">
         <div class="cp-block-label"><i class="ti ti-transfer"></i> Transport</div>
         <div class="proto-cards proto-transport-cards">
           <div class="proto-card active" data-transport="ws" onclick="selectTransport('ws',this)">
@@ -732,7 +816,7 @@ __DASHBOARD_CSS__
           </div>
         </div>
       </div>
-      <div class="cp-row">
+      <div class="cp-row" style="display:none">
         <div class="cp-block">
           <div class="cp-block-label"><i class="ti ti-fingerprint"></i> Fingerprint (uTLS)</div>
           <select class="cp-input-full fs" id="nl-fp">
@@ -763,7 +847,7 @@ __DASHBOARD_CSS__
         </div>
       </div>
       <div class="cp-row mb16">
-        <div class="cp-block">
+        <div class="cp-block" style="display:none">
           <div class="cp-block-label"><i class="ti ti-route"></i> Connection Port</div>
           <input class="cp-input-full" id="nl-port" type="number" min="1" max="65535" placeholder="443" value="443">
         </div>
@@ -799,13 +883,13 @@ __DASHBOARD_CSS__
         </div>
       </div>
       <div class="cp-footer">
-        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> UUID is generated randomly · Only registered UUIDs may connect · Protocol cannot be changed after creation.</div>
-        <button class="cp-submit-btn" onclick="createLink()"><i class="ti ti-link-plus"></i> Create Configuration</button>
+        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> UUID / credentials are generated automatically. Protocol and transport are inherited from the selected inbound.</div>
+        <button class="cp-submit-btn" onclick="createLink()"><i class="ti ti-user-plus"></i> Add User</button>
       </div>
     </div>
   </div>
   <div class="cfg-grid" id="links-grid"></div>
-  <div class="empty" id="links-empty" style="display:none"><i class="ti ti-link-off"></i><p>No configurations yet</p></div>
+  <div class="empty" id="links-empty" style="display:none"><i class="ti ti-user-off"></i><p>No users yet</p></div>
 </section>
 <section class="pg" id="pg-subgroups">
   <div class="topbar">
@@ -1439,7 +1523,8 @@ function navTo(name,tab){
   document.querySelectorAll('.pg').forEach(p=>p.classList.toggle('on',p.id==='pg-'+name));
   const loaders={
     overview:fetchSys,
-    links:loadLinks,
+    inbounds:loadInbounds,
+    users:loadLinks,
     connections:loadConns,
     subgroups:()=>{loadSubs();loadSubsPage();},
     logs:()=>{loadActivity();loadErrs();},
@@ -1684,13 +1769,121 @@ async function lgClear(){
   try{await authF(errs?'/api/errors/clear':'/api/activity/clear',{method:'POST'});}catch(e){console.error(e)}
   if(errs){await loadErrs();try{fetchStats()}catch(e){}}else await loadActivity();
 }
-let allSubsList=[],allLinksList=[];
+let allSubsList=[],allLinksList=[],allInboundsList=[];
+async function loadInbounds(){
+  try{
+    const r=await authF('/api/inbounds');
+    if(!r.ok)throw new Error('inbound list failed');
+    const d=await r.json();
+    allInboundsList=d.inbounds||[];
+    const cnt=document.getElementById('inbounds-pg-cnt');
+    if(cnt)cnt.textContent=allInboundsList.length+' Inbounds';
+    const grid=document.getElementById('inbounds-grid');
+    const empty=document.getElementById('inbounds-empty');
+    if(!grid||!empty)return;
+    if(!allInboundsList.length){grid.innerHTML='';empty.style.display='block';return;}
+    empty.style.display='none';
+    grid.innerHTML=allInboundsList.map(inb=>{
+      const enabled=!!inb.enabled;
+      return `<div class="cfg-card ${enabled?'':'is-off'}">
+        <div class="cfg-row">
+          <span class="cfg-status-dot ${enabled?'pulse':''}"></span>
+          <div class="cfg-identity">
+            <div class="cfg-label">${esc(inb.remark||'Inbound')}</div>
+            <div class="cfg-sub-meta">${protoBadge(inb.protocol)} <span class="cfg-uuid-mini">${esc(inb.security||'TLS')} · :${Number(inb.port)||443}</span></div>
+          </div>
+          <div class="cfg-divider-v"></div>
+          <div class="cfg-usage-col">
+            <div class="m-label">Users</div>
+            <div class="m-val">${Number(inb.users_count)||0}</div>
+            <div class="m-sub">${Number(inb.active_users)||0} active</div>
+          </div>
+          <div class="cfg-actions">
+            <button class="tog ${enabled?'on':''}" onclick="toggleInbound('${inb.id}',${!enabled})" title="Enable / disable inbound"></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="editInbound('${inb.id}')" title="Rename inbound"><i class="ti ti-edit"></i></button>
+            <button class="btn btn-sm btn-d btn-icon" onclick="deleteInbound('${inb.id}')" title="Delete inbound"><i class="ti ti-trash"></i></button>
+          </div>
+        </div>
+        <div class="cfg-sub-meta" style="margin-top:10px">
+          <span class="cfg-sub-tag"><i class="ti ti-route"></i> Port ${Number(inb.port)||443}</span>
+          <span class="cfg-sub-tag"><i class="ti ti-lock"></i> ${esc(inb.security||'TLS')}</span>
+          <span class="cfg-sub-tag"><i class="ti ti-server"></i> ${inb.runtime_mode==='xray-core'?'Xray Core · private WS':'Existing XHTTP adapter'}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }catch(e){console.error(e)}
+}
+async function createInbound(){
+  const remark=document.getElementById('in-remark').value.trim();
+  const protocol=document.getElementById('in-protocol').value;
+  const port=Number(document.getElementById('in-port').value)||443;
+  const fingerprint=document.getElementById('in-fingerprint').value||'chrome';
+  const alpn=document.getElementById('in-alpn').value||'';
+  if(!remark){toast('Enter an inbound name','err');return;}
+  try{
+    const r=await authF('/api/inbounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remark,protocol,port,fingerprint,alpn,security:'tls'})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Inbound creation failed');
+    document.getElementById('in-remark').value='';
+    toast('Inbound created ✓','ok');
+    await loadInbounds();
+    await loadLinks();
+  }catch(e){toast(e.message||'Inbound creation failed','err')}
+}
+async function toggleInbound(id,enabled){
+  try{
+    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Update failed');
+    toast(enabled?'Inbound enabled ✓':'Inbound disabled','ok');
+    await loadInbounds();
+    await loadLinks();
+  }catch(e){toast(e.message||'Update failed','err')}
+}
+async function editInbound(id){
+  const item=allInboundsList.find(x=>x.id===id);
+  if(!item)return;
+  const remark=prompt('Inbound name',item.remark||'');
+  if(remark===null)return;
+  if(!remark.trim()){toast('Inbound name is required','err');return;}
+  try{
+    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({remark:remark.trim()})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Update failed');
+    toast('Inbound updated ✓','ok');
+    await loadInbounds();
+  }catch(e){toast(e.message||'Update failed','err')}
+}
+async function deleteInbound(id){
+  const item=allInboundsList.find(x=>x.id===id);
+  if(!confirm('Delete inbound "'+(item?.remark||id)+'"? It must have no linked users.'))return;
+  try{
+    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'DELETE'});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Delete failed');
+    toast('Inbound deleted ✓','ok');
+    await loadInbounds();
+    await loadLinks();
+  }catch(e){toast(e.message||'Delete failed','err')}
+}
 async function loadLinks(){
   try{
-    const [lr,sr]=await Promise.all([authF('/api/links'),authF('/api/subs')]);
-    const {links=[]}=await lr.json();
+    const [lr,sr,ir]=await Promise.all([authF('/api/users'),authF('/api/subs'),authF('/api/inbounds')]);
+    const {users:links=[]}=await lr.json();
     const {subs=[]}=await sr.json();
-    allSubsList=subs;allLinksList=links;
+    const {inbounds=[]}=await ir.json();
+    allSubsList=subs;allLinksList=links;allInboundsList=inbounds;
+    const inboundSelect=document.getElementById('nl-inbound');
+    if(inboundSelect){
+      const oldInbound=inboundSelect.value;
+      const nextOptions='<option value="">Select an inbound</option>'+inbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.remark)+' · '+esc(x.protocol)+' · :'+(Number(x.port)||443)+'</option>').join('');
+      if(inboundSelect.dataset.optionsHtml!==nextOptions){
+        inboundSelect.dataset.optionsHtml=nextOptions;
+        inboundSelect.innerHTML=nextOptions;
+        if(oldInbound&&inbounds.some(x=>x.id===oldInbound))inboundSelect.value=oldInbound;
+        else if(inbounds.length)inboundSelect.value=inbounds[0].id;
+      }
+    }
     const nlSub=document.getElementById('nl-sub');
     // ✅ فقط وقتی dropdown رو rebuild کن که محتواش عوض شده باشه
     // وگرنه انتخاب فعلی کاربر هر ۵ seconds پریده می‌شه
@@ -1705,7 +1898,7 @@ async function loadLinks(){
         nlSub.value = oldVal;
       }
     }
-    document.getElementById('links-pg-cnt').textContent=links.length+' configurations';
+    document.getElementById('links-pg-cnt').textContent=links.length+' users';
     document.getElementById('lsummary-badge').textContent=links.length;
     const grid=document.getElementById('links-grid'),empty=document.getElementById('links-empty');
     if(!links.length){grid.innerHTML='';empty.style.display='block';document.getElementById('lsummary').innerHTML='<div class="empty"><i class="ti ti-link-off"></i><p>No configuration exists</p></div>';return}
@@ -1714,8 +1907,8 @@ async function loadLinks(){
   const lim=l.limit_bytes===0?'∞':fmtB(l.limit_bytes);
   const pct=l.limit_bytes===0?0:Math.min(100,l.used_bytes/l.limit_bytes*100);
   const bc=pct>90?'var(--red)':pct>70?'var(--amber)':'var(--accent)';
-  const allowed=l.active&&!l.expired;
-  const cardCls=!l.active?'is-off':(l.expired?'is-exp':'');
+  const allowed=(l.allowed!==undefined)?!!l.allowed:(l.active&&!l.expired&&(!l.inbound||l.inbound.enabled!==false));
+  const cardCls=!allowed?'is-off':(l.expired?'is-exp':'');
   return `<div class="cfg-card ${cardCls}">
     <div class="cfg-row">
       <span class="cfg-status-dot ${allowed?'pulse':''}"></span>
@@ -1737,6 +1930,7 @@ async function loadLinks(){
       <div class="cfg-divider-v"></div>
       <div class="cfg-badges-col">
         ${protoBadge(l.protocol)}
+        <span class="cfg-sub-tag" title="Inbound"><i class="ti ti-network"></i> ${esc(l.inbound?.remark||"Legacy")}</span>
         <span class="cfg-sub-tag" title="Connection Port"><i class="ti ti-route"></i> :${l.port||443}</span>
         <span class="cfg-sub-tag" title="Fingerprint"><i class="ti ti-fingerprint"></i> ${esc(l.fingerprint||'chrome')}</span>
         <span class="cfg-sub-tag" title="Connected IPs / limit"><i class="ti ti-users"></i> ${l.connected_ips||0}${l.ip_limit?('/'+l.ip_limit):' (∞)'}</span>
@@ -1760,7 +1954,9 @@ async function loadLinks(){
   }catch(e){console.error(e)}
 }
 async function createLink(){
-  const label=document.getElementById('nl-label').value.trim()||'New Configuration';
+  const label=document.getElementById('nl-label').value.trim();
+  const inbound_id=document.getElementById('nl-inbound').value;
+  if(!inbound_id){toast('Create or select an inbound first','err');return;}
   const val=document.getElementById('nl-val').value;
   const unit=document.getElementById('nl-unit').value;
   const exp=document.getElementById('nl-exp').value;
@@ -1775,7 +1971,7 @@ async function createLink(){
   const speed_limit_unit=document.getElementById('nl-speed-unit').value;
   const sub_token=document.getElementById('nl-token').value.trim();
   try{
-    const r=await authF('/api/links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,limit_value:val||0,limit_unit:unit,expires_days:exp||0,note,sub_id,protocol,fingerprint,alpn,port,ip_limit,speed_limit_value,speed_limit_unit,sub_token})});
+    const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inbound_id,email:label,limit_value:val||0,limit_unit:unit,expires_days:exp||0,note,sub_id,ip_limit,speed_limit_value,speed_limit_unit,sub_token})});
     if(!r.ok)throw new Error('failed');
     ['nl-label','nl-val','nl-exp','nl-note','nl-alpn','nl-token'].forEach(id=>document.getElementById(id).value='');
     document.getElementById('nl-port').value='443';
@@ -1784,7 +1980,7 @@ async function createLink(){
     document.getElementById('nl-alpn-preset').value='';
     document.getElementById('nl-alpn').style.display='none';
     __baseProtocol='vless';__transportMode='ws';syncProtocolSelection();
-    toast('Configuration created ✓','ok');loadLinks();
+    toast('User created ✓','ok');loadLinks();loadInbounds();
   }catch(e){toast('Creation failed','err')}
 }
 function openEditLink(uuid){
@@ -1800,6 +1996,11 @@ function openEditLink(uuid){
   document.getElementById('el-fp').value=l.fingerprint||'chrome';
   document.getElementById('el-alpn').value=l.alpn||'';
   document.getElementById('el-port').value=l.port||443;
+  const inboundManaged=!!l.inbound_id;
+  ['el-fp','el-alpn','el-port'].forEach(id=>{
+    const field=document.getElementById(id);
+    if(field)field.disabled=inboundManaged;
+  });
   document.getElementById('el-iplimit').value=l.ip_limit||0;
   if(!l.speed_limit_bytes){document.getElementById('el-speed').value='0';document.getElementById('el-speed-unit').value='MBIT';}
   else{document.getElementById('el-speed').value=(l.speed_limit_bytes*8/1024/1024).toFixed(2);document.getElementById('el-speed-unit').value='MBIT';}
@@ -1825,7 +2026,7 @@ async function saveEditLink(){
     const r=await authF('/api/links/'+uuid,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw new Error();
     closeModal('modal-edit-link');
-    toast('Configuration updated ✓','ok');loadLinks();
+    toast('User updated ✓','ok');loadLinks();
   }catch(e){toast('Update failed','err')}
 }
 async function toggleActive(uuid,newState){
@@ -2165,7 +2366,7 @@ function qrFor(id){
   const el = document.getElementById(id);
   if(el) showQR(el.textContent, "Default Link");
 }
-function refreshAll(){fetchStats();fetchSys();fetchDefaultVless();loadServerInfo();loadLinks();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubs();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubsPage();if(document.getElementById('pg-connections').classList.contains('on'))loadConns();if(document.getElementById('pg-logs').classList.contains('on')){loadActivity();loadErrs();}toast('Refreshed','ok')}
+function refreshAll(){fetchStats();fetchSys();fetchDefaultVless();loadServerInfo();loadInbounds();loadLinks();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubs();if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubsPage();if(document.getElementById('pg-connections').classList.contains('on'))loadConns();if(document.getElementById('pg-logs').classList.contains('on')){loadActivity();loadErrs();}toast('Refreshed','ok')}
 async function loadAccount(){
   try{
     const r=await authF('/api/account');
@@ -3700,7 +3901,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   setInterval(fetchStats,4000);
   setInterval(()=>{if(!document.hidden&&document.getElementById('pg-overview').classList.contains('on'))fetchSys();},4000);
   setInterval(()=>{
-    if(document.getElementById('pg-links').classList.contains('on'))loadLinks();
+    if(document.getElementById('pg-users').classList.contains('on'))loadLinks();
     if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubs();
     if(document.getElementById('pg-subgroups').classList.contains('on'))loadSubsPage();
     if(document.getElementById('pg-connections').classList.contains('on'))loadConns();
