@@ -176,6 +176,38 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({link["speed_limit_bytes"] for link in grouped}), 1)
         self.assertGreater(grouped[0]["speed_limit_bytes"], 0)
 
+    async def test_custom_uid_must_be_unique_between_logical_users(self):
+        first = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "First",
+            "custom_uid": "telegram-100-iran5090",
+        }))
+        second = await main.create_user(make_request({
+            "inbound_ids": ["builtin-shadowsocks-ws"],
+            "email": "Second",
+            "custom_uid": "telegram-200-iran5090",
+        }))
+
+        with self.assertRaises(HTTPException) as duplicate_create:
+            await main.create_user(make_request({
+                "inbound_ids": ["builtin-vmess-ws"],
+                "email": "Duplicate",
+                "custom_uid": "TELEGRAM-100-IRAN5090",
+            }))
+        self.assertEqual(duplicate_create.exception.status_code, 409)
+
+        with self.assertRaises(HTTPException) as duplicate_edit:
+            await main.update_link(
+                first["profiles"][0]["uuid"],
+                make_request({"custom_uid": "telegram-200-iran5090"}),
+            )
+        self.assertEqual(duplicate_edit.exception.status_code, 409)
+
+        first_link = main.LINKS[first["profiles"][0]["uuid"]]
+        second_link = main.LINKS[second["profiles"][0]["uuid"]]
+        self.assertEqual(first_link["custom_uid"], "telegram-100-iran5090")
+        self.assertEqual(second_link["custom_uid"], "telegram-200-iran5090")
+
     async def test_fixed_inbounds_cannot_be_created_edited_or_deleted(self):
         with self.assertRaises(HTTPException) as create_error:
             await main.create_inbound(make_request({
