@@ -154,6 +154,9 @@ until the relay/backend is isolated or usage is attributed in the relay.
 
 ## Operational requirements
 
+- MTProxy starts its HTTP stats fallback explicitly on the private `-p` port
+  (`--http-stats`, currently `8888`); the Go relay reaches the private HTTP
+  proxy listener on `-H` (`2398`). Neither port is publicly exposed.
 - MTProxy is started with a 512-connection cap (`-c 512`) and a matching
   512 special-client cap (`-C 512`). The lower-case `-c` limit keeps the
   daemon's file-descriptor request within common managed-container defaults;
