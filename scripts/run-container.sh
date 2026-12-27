@@ -37,7 +37,7 @@ export WEBPROXY_PUBLIC_HOSTNAME="$PUBLIC_HOST"
 
 source /app/scripts/resolve-webproxy-ports.sh
 resolve_webproxy_ports || fail "could not allocate distinct public and internal service ports."
-printf 'WEBPROXY ports: public=%s app=%s relay=%s admin=%s mtproxy=%s stats=%s\\n' \
+printf 'WEBPROXY ports: public=%s app=%s relay=%s admin=%s mtproxy=%s stats=%s\n' \
   "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" "$ADMIN_PORT" "$BACKEND_PORT" "$STATS_PORT"
 
 MAX_PROFILES="${WEBPROXY_MAX_PROFILES:-32}"
