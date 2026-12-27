@@ -1957,10 +1957,38 @@ function showQR(){
   buildStyledQR(qrData, "qr-modal-img", 280);
   document.getElementById("qr-modal").classList.add("show");
 }
+function copyProfileLink(index){
+  if(!DATA) return;
+  const profile = DATA.profiles?.[index] || DATA;
+  const url = profile.client_link || profile.vless_link;
+  if(url) copyText(url);
+}
+function showProfileQR(index){
+  if(!DATA) return;
+  const profile = DATA.profiles?.[index] || DATA;
+  const url = profile.client_link || profile.vless_link || DATA.sub_url;
+  if(!url) return;
+  buildStyledQR(url, "qr-modal-img", 280);
+  document.getElementById("qr-modal").classList.add("show");
+}
 function closeQR(){ document.getElementById("qr-modal").classList.remove("show"); }
 
 function render(d){
   DATA = d;
+  const profiles = Array.isArray(d.profiles) && d.profiles.length ? d.profiles : [d];
+  const profileRows = profiles.map((profile,index)=>`
+    <div class="cfg-row">
+      <div class="cfg-row-icon"><i class="ti ti-key"></i></div>
+      <div class="cfg-row-info">
+        <div class="cfg-row-label">${esc(profile.label || profile.inbound_name || d.label)}</div>
+        <div class="cfg-row-meta">${esc(protoName(profile.protocol))} · ${profile.active ? t("active") : t("disabled")}${profile.connections ? " · "+profile.connections+" "+(LANG==="fa"?"اتصال":"connection(s)") : ""}</div>
+      </div>
+      <div class="cfg-row-actions">
+        <button class="cfg-mini-btn" onclick="copyProfileLink(${index})" title="Copy"><i class="ti ti-copy"></i></button>
+        <button class="cfg-mini-btn" onclick="showProfileQR(${index})" title="QR"><i class="ti ti-qrcode"></i></button>
+      </div>
+    </div>
+  `).join("");
   const used = d.used_bytes || 0;
   const limit = d.limit_bytes || 0;
   const pct = limit === 0 ? 0 : Math.min(100, (used / limit) * 100);
@@ -2032,7 +2060,7 @@ function render(d){
     <div class="tabs">
       <div class="tab active" data-tab="sub" onclick="switchTab('sub')"><i class="ti ti-link"></i> ${t("tab_sub")}</div>
       <div class="tab" data-tab="apps" onclick="switchTab('apps')"><i class="ti ti-apps"></i> ${t("tab_apps")}</div>
-      <div class="tab" data-tab="configs" onclick="switchTab('configs')"><i class="ti ti-list"></i> ${t("tab_configs")} <span class="tab-count">1</span></div>
+      <div class="tab" data-tab="configs" onclick="switchTab('configs')"><i class="ti ti-list"></i> ${t("tab_configs")} <span class="tab-count">${profiles.length}</span></div>
     </div>
 
     <div class="tab-content active" id="tab-sub">
@@ -2054,17 +2082,7 @@ function render(d){
     <div class="tab-content" id="tab-apps"><div class="apps-grid">${apps}</div></div>
 
     <div class="tab-content" id="tab-configs">
-      <div class="cfg-row">
-        <div class="cfg-row-icon"><i class="ti ti-key"></i></div>
-        <div class="cfg-row-info">
-          <div class="cfg-row-label">${esc(d.label)}</div>
-          <div class="cfg-row-meta">${esc(protoName(d.protocol))}</div>
-        </div>
-        <div class="cfg-row-actions">
-          <button class="cfg-mini-btn" onclick="copyText('${esc((d.client_link || d.vless_link))}')" title="Copy"><i class="ti ti-copy"></i></button>
-          <button class="cfg-mini-btn" onclick="showQR()" title="QR"><i class="ti ti-qrcode"></i></button>
-        </div>
-      </div>
+      ${profileRows || '<div style="padding:24px;text-align:center;color:var(--t3)">'+t("no_configs")+'</div>'}
     </div>
 
     <div class="sub-footer"><i class="ti ti-refresh"></i> ${t("auto_update")}</div>
