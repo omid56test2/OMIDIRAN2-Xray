@@ -398,10 +398,11 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         }))
         self.assertEqual(created["profiles"][0].get("custom_uid", ""), "")
 
-    async def test_shared_user_subscription_returns_all_protocols_with_one_status_name(self):
+    async def test_shared_user_subscription_has_metadata_socks5_then_named_inbound_links(self):
         created = await main.create_user(make_request({
             "inbound_ids": list(BUILTIN_INBOUND_IDS),
             "email": "Subscription user",
+            "client_uuid": "Subscription-ID-5090",
             "sub_token": "OMID-MULTI",
             "limit_value": 1,
             "limit_unit": "GB",
@@ -413,17 +414,24 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             main.LINKS[profile["uuid"]]["used_bytes"] = used
 
         response = await main.subscription_single("OMID-MULTI", make_request(method="GET"))
-        import base64
         body = base64.b64decode(response.body).decode()
         lines = [line for line in body.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
+        metadata = unquote(urlsplit(lines[0]).fragment)
+        self.assertIn("ID: Subscription-ID-5090", metadata)
+        self.assertIn("📊", metadata)
+        self.assertIn("/1.00 GB", metadata)
+        self.assertIn("⏳∞D", metadata)
+
+        config_lines = lines[1:]
         self.assertEqual(
-            {line.split("://", 1)[0] for line in lines},
+            {line.split("://", 1)[0] for line in config_lines},
             {"vless", "vmess", "trojan", "ss"},
         )
 
         remarks = []
-        for line in lines:
+        for line in config_lines:
             scheme, payload = line.split("://", 1)
             if scheme == "vmess":
                 vmess_raw = base64.b64decode(payload).decode("utf-8")
@@ -431,18 +439,58 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             else:
                 remarks.append(unquote(urlsplit(line).fragment))
 
-        status_remarks = [remark for remark in remarks if "📊" in remark]
-        self.assertEqual(len(status_remarks), 1)
         self.assertEqual(
-            status_remarks[0],
-            "Subscription user | 📊100 B/1.00 GB | ⏳∞D",
+            remarks,
+            [
+                "VLESS · WebSocket",
+                "VMess · WebSocket",
+                "Trojan · WebSocket",
+                "Shadowsocks · WebSocket",
+            ],
         )
+        self.assertTrue(all("📊" not in remark for remark in remarks))
+        self.assertTrue(all("Subscription user" not in remark for remark in remarks))
+
+    def test_socks5_status_link_shows_client_id_remaining_quota_and_days(self):
+        from datetime import datetime, timedelta
+
+        profile = {
+            "client_uuid": "Telegram-ID-IRAN5090",
+            "used_bytes": 512,
+            "limit_bytes": 1024,
+            "expires_at": (datetime.now() + timedelta(days=2)).isoformat(),
+        }
+        link = main.build_socks5_status_link("profile-5090", profile)
+        self.assertTrue(link.startswith("socks5://127.0.0.1:1080#"))
+        remark = unquote(urlsplit(link).fragment)
         self.assertEqual(
-            [remark for remark in remarks if "📊" not in remark],
-            ["Subscription user", "Subscription user", "Subscription user"],
+            remark,
+            "ID: Telegram-ID-IRAN5090 | 📊512 B/1.0 KB | ⏳2D",
         )
-        self.assertTrue(all(not remark.startswith("OMID-") for remark in remarks))
-        self.assertTrue(all("💾" not in remark and "📅" not in remark for remark in remarks))
+
+    async def test_subscription_metadata_is_added_once_per_logical_user(self):
+        first = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "First subscription user",
+            "client_uuid": "First-ID-5090",
+        }))
+        second = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vmess-ws"],
+            "email": "Second subscription user",
+            "client_uuid": "Second-ID-5090",
+        }))
+        profiles = [
+            (profile["uuid"], main.LINKS[profile["uuid"]])
+            for created in (first, second)
+            for profile in created["profiles"]
+        ]
+        lines = main.subscription_link_lines(profiles, "staging.example.test")
+        metadata = [line for line in lines if line.startswith("socks5://")]
+        configs = [line for line in lines if not line.startswith("socks5://")]
+        self.assertEqual(len(metadata), 2)
+        self.assertEqual(len(configs), 2)
+        self.assertIn("First-ID-5090", unquote(urlsplit(metadata[0]).fragment))
+        self.assertIn("Second-ID-5090", unquote(urlsplit(metadata[1]).fragment))
 
     def test_build_vless_remark_uses_user_name_without_omid_prefix(self):
         link = {
@@ -471,9 +519,14 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         import base64
         body = base64.b64decode(response.body).decode()
         lines = [line for line in body.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
         self.assertTrue(any(line.startswith("vmess://") for line in lines))
         self.assertTrue(any(line.startswith("trojan://") for line in lines))
+        self.assertEqual(
+            [unquote(urlsplit(line).fragment) for line in lines[1:]],
+            ["VMess · WebSocket", "Trojan · WebSocket"],
+        )
 
     async def test_shared_user_public_page_uses_original_branded_subscription_ui(self):
         await main.create_user(make_request({
