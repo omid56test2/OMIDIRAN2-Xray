@@ -119,6 +119,47 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("reset_usage:true", DASHBOARD_HTML)
         self.assertIn("JSON.stringify({active:!!active})", DASHBOARD_HTML)
 
+    def test_admin_credentials_use_current_and_new_account_steps(self):
+        for field in (
+            'id="cp-current-user"',
+            'id="cp-current-password"',
+            'id="cp-new-user"',
+            'id="cp-new-password"',
+            'id="cp-confirm-password"',
+        ):
+            self.assertIn(field, DASHBOARD_HTML)
+        self.assertIn('current_username:currentUser', DASHBOARD_HTML)
+        self.assertIn('current_password:currentPassword', DASHBOARD_HTML)
+        self.assertIn('new_username:newUser', DASHBOARD_HTML)
+        self.assertIn('new_password:newPassword', DASHBOARD_HTML)
+        self.assertIn('newPassword.length<8', DASHBOARD_HTML)
+        self.assertNotIn('id="cp-user"', DASHBOARD_HTML)
+        self.assertNotIn('id="cp-cur"', DASHBOARD_HTML)
+        self.assertNotIn('id="cp-new"', DASHBOARD_HTML)
+
+    def test_connections_monitor_shows_stable_account_usage_and_live_sessions(self):
+        for field in (
+            'id="ch-count"',
+            'id="ch-users"',
+            'id="ch-traffic"',
+            'id="ch-avgdur"',
+            'id="ch-uniq"',
+            'id="conns-search"',
+            'id="conns-protocol-filter"',
+            'id="conns-sort"',
+            'id="conns-last-updated"',
+            'id="conns-visible-count"',
+        ):
+            self.assertIn(field, DASHBOARD_HTML)
+        self.assertIn('let connectionRequestSequence=0', DASHBOARD_HTML)
+        self.assertIn('const requestId=++connectionRequestSequence', DASHBOARD_HTML)
+        self.assertIn('Array.isArray(d.sessions)', DASHBOARD_HTML)
+        self.assertIn('user_used_bytes', DASHBOARD_HTML)
+        self.assertIn('Account traffic used', DASHBOARD_HTML)
+        self.assertIn('This session', DASHBOARD_HTML)
+        self.assertIn('Session traffic may reset on reconnect', DASHBOARD_HTML)
+        self.assertNotIn('parseBytesFmt(', DASHBOARD_HTML)
+
     def test_groups_management_ui_is_removed(self):
         self.assertNotIn('id="pg-subgroups"', DASHBOARD_HTML)
         self.assertNotIn('data-pg="subgroups"', DASHBOARD_HTML)
