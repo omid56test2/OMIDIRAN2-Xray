@@ -707,7 +707,7 @@ __DASHBOARD_CSS__
     <button class="modal-close" onclick="closeModal('modal-edit-link')"><i class="ti ti-x"></i></button>
     <div class="modal-title"><i class="ti ti-edit"></i> Edit User</div>
     <input type="hidden" id="el-uuid">
-    <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Username</label><input class="fi" id="el-label" style="width:100%"></div>
     <div class="fg" style="margin-bottom:13px"><label>Client ID (Xray custom ID)</label><input class="fi cp-mono-input" id="el-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. Telegram-ID-IRAN5090" style="width:100%"><small class="cp-field-note">1–30 UTF-8 bytes or a standard UUID. Leave empty to generate a new ID.</small></div>
     <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
     <div class="fg user-editor-inbounds" style="margin-bottom:15px">
