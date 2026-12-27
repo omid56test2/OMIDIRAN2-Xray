@@ -1280,17 +1280,14 @@ def fmt_bytes(b: int) -> str:
     return f"{b/1024**3:.2f} GB"
 
 
-def build_socks5_status_link(profile_id: str, profile: dict) -> str:
+def build_socks5_status_link(profile: dict) -> str:
     """Build a display-only SOCKS5 entry carrying the logical User's account status.
 
-    This loopback endpoint is intentionally metadata-only: no SOCKS listener is
-    created by the panel, so clients must not treat it as a working proxy.
+    The visible account name comes from the Users page Username field, never from
+    the internal Xray Client ID. This loopback endpoint is metadata-only: no SOCKS
+    listener is created by the panel, so clients must not treat it as a working proxy.
     """
-    client_id = str(
-        profile.get("client_uuid")
-        or _profile_client_credential(profile_id, profile)
-        or profile_id
-    ).strip()
+    username = str(profile.get("label") or "User").strip() or "User"
     used = logical_user_used_bytes(profile)
     total = max(0, int(profile.get("limit_bytes", 0) or 0))
     if total > 0:
@@ -1310,7 +1307,7 @@ def build_socks5_status_link(profile_id: str, profile: dict) -> str:
     else:
         days_left = "∞"
 
-    remark = f"ID: {client_id} | 📊{volume_status} | ⏳{days_left}D"
+    remark = f"Username: {username} | 📊{volume_status} | ⏳{days_left}D"
     return f"socks5://127.0.0.1:1080#{quote(remark, safe='')}"
 
 
@@ -1337,7 +1334,7 @@ def subscription_link_lines(profiles: list[tuple[str, dict]], host: str) -> list
             ),
         )
         status_profile_id, status_profile = ordered[0][1], ordered[0][2]
-        lines.append(build_socks5_status_link(status_profile_id, status_profile))
+        lines.append(build_socks5_status_link(status_profile))
 
         for _original_index, profile_id, profile in ordered:
             inbound_id = str(profile.get("inbound_id") or "")
