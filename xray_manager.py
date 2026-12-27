@@ -495,15 +495,19 @@ class XrayManager:
         async with self._lock:
             exists = inbound_id in self._inbounds
             desired = self._is_runtime_inbound(inbound)
+            if inbound is None:
+                if exists:
+                    await self._remove_inbound(inbound_id)
+                return
             if desired and not exists:
                 # Allocate a stable private listener without disturbing current
                 # sessions, then register it through Xray HandlerService.
-                self._targets[inbound_id] = self._new_target(inbound_id, inbound or {})
-                await self._add_inbound(inbound_id, inbound or {})
+                self._targets[inbound_id] = self._new_target(inbound_id, inbound)
+                await self._add_inbound(inbound_id, inbound)
             elif exists and not desired:
                 await self._remove_inbound(inbound_id)
             elif desired and exists:
-                self._inbounds[inbound_id] = dict(inbound or {})
+                self._inbounds[inbound_id] = dict(inbound)
 
             if self._links_ref is not None and self._inbounds_ref is not None:
                 await self._sync_users_locked(self._links_ref, self._inbounds_ref)
