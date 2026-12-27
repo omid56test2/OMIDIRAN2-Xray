@@ -105,6 +105,14 @@ class NativeRelayCryptoTests(unittest.TestCase):
         self.assertTrue(relay.verify_session_token(key, "proxy.example.test", session_token))
         self.assertFalse(relay.verify_session_token(key, "other.example.test", session_token))
 
+    def test_bridge_releases_server_session_when_carrier_fails(self):
+        html, _csp = relay.render_bridge_page(
+            "proxy.example.test", "bootstrap-token-for-rendering"
+        )
+        self.assertIn("stop(!!sessionToken)", html)
+        self.assertIn("method:'DELETE'", html)
+        self.assertIn("Authorization:'Bearer '+sessionToken", html)
+
     def test_bridge_capability_is_secret_and_host_bound(self):
         secret = bytes.fromhex("00112233445566778899aabbccddeeff")
         capability = relay.compute_bridge_capability(secret, "proxy.example.test")
