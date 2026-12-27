@@ -186,6 +186,8 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('chmod 711 "$WEBPROXY_DIR"', self.script)
         self.assertIn('chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
         self.assertIn('args=(/usr/local/bin/mtproto-proxy -u nobody', self.script)
+        self.assertIn('-M 1 -c 512 -C 512 "$PROXY_CONFIG_FILE"', self.script)
+        self.assertNotIn('-C 4096', self.script)
         self.assertIn('MTProxy exited during startup', self.script)
         self.assertIn('sed -E \'s/[[:xdigit:]]{32,}/[redacted-hex]/g\'', self.script)
 
