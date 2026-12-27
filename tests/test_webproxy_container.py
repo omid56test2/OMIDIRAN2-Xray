@@ -44,6 +44,15 @@ class WebProxyContainerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+        nat_result = subprocess.run(
+            [bash, "-n", str(NAT_DETECTOR)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(nat_result.returncode, 0, nat_result.stderr)
+
     def test_webproxy_starts_by_default_and_can_be_explicitly_disabled(self):
         self.assertIn("WEBPROXY_ENABLED=1", self.dockerfile)
         self.assertIn('WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"', self.script)
@@ -137,6 +146,10 @@ class WebProxyContainerTests(unittest.TestCase):
         )
         self.assertIn("scripts/detect-public-host.py", self.workflow)
         self.assertIn("scripts/resolve-webproxy-ports.sh", self.workflow)
+        self.assertIn("scripts/detect-mtproxy-nat.sh", self.workflow)
+        self.assertIn("public_host.py", self.workflow)
+        self.assertIn("http://127.0.0.1:8081/readyz", self.workflow)
+        self.assertIn("http://127.0.0.1:8888/stats", self.workflow)
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
@@ -154,7 +167,7 @@ class WebProxyContainerTests(unittest.TestCase):
         command = (
             'source "$1"; '
             'resolve_webproxy_ports || exit $?; '
-            'printf "%s\\n" "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" '
+            'printf "%s\n" "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" '
             '"$ADMIN_PORT" "$BACKEND_PORT" "$STATS_PORT"'
         )
         return subprocess.run(
@@ -265,14 +278,14 @@ class WebProxyContainerTests(unittest.TestCase):
             ip_command = bin_dir / "ip"
             curl_command = bin_dir / "curl"
             ip_command.write_text(
-                "#!/bin/sh\\n"
-                'printf "149.154.175.50 via 172.18.0.1 dev eth0 src %s uid 0\\n" "$MOCK_LOCAL_IP"\\n',
+                "#!/bin/sh\n"
+                'printf "149.154.175.50 via 172.18.0.1 dev eth0 src %s uid 0\n" "$MOCK_LOCAL_IP"\n',
                 encoding="utf-8",
             )
             curl_command.write_text(
-                "#!/bin/sh\\n"
-                'if [ -n "${MOCK_PUBLIC_IP:-}" ]; then printf "%s\\n" "$MOCK_PUBLIC_IP"; exit 0; fi\\n'
-                "exit 22\\n",
+                "#!/bin/sh\n"
+                'if [ -n "${MOCK_PUBLIC_IP:-}" ]; then printf "%s\n" "$MOCK_PUBLIC_IP"; exit 0; fi\n'
+                "exit 22\n",
                 encoding="utf-8",
             )
             ip_command.chmod(0o755)
