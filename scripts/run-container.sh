@@ -168,7 +168,12 @@ curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --ma
 [[ "$(wc -c < "$PROXY_CONFIG_FILE" | tr -d ' ')" -ge 100 ]] || fail "Telegram proxy routing-config download did not pass validation."
 grep -q '^default ' "$PROXY_CONFIG_FILE" || fail "Telegram routing config is missing its default route."
 grep -q '^proxy_for ' "$PROXY_CONFIG_FILE" || fail "Telegram routing config is missing proxy_for routes."
+# MTProxy drops privileges to the system nobody account via -u nobody.
+# Let that account traverse the private directory and read only its two
+# required Telegram bootstrap files; keep all panel/profile/token files root-only.
+chown nobody:nogroup "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"
 chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"
+chmod 711 "$WEBPROXY_DIR"
 
 export WEBPROXY_PUBLIC_HOSTNAME="$PUBLIC_HOST"
 export WEBPROXY_BASE_PATH="$BASE_PATH"
