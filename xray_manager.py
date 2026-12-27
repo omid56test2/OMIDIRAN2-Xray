@@ -139,6 +139,10 @@ class XrayManager:
             normalize_protocol(inbound.get("protocol")) == "vless-ws"
             and inbound.get("source") == "legacy-migration"
         )
+        if not legacy_vless and candidate == self.listen_port:
+            candidate += 1
+            while candidate in used_ports or candidate == self.api_port:
+                candidate += 1
         return {
             "tag": "omid-vless-ws" if legacy_vless else self._tag(inbound_id),
             "host": self.listen_host,
@@ -152,6 +156,9 @@ class XrayManager:
         self,
         inbounds: dict[str, dict[str, Any]],
     ) -> dict[str, dict[str, Any]]:
+        # Startup builds a fresh complete table. Runtime additions use
+        # _new_target() directly and never recalculate live listener ports.
+        self._targets = {}
         targets: dict[str, dict[str, Any]] = {}
         used_ports: set[int] = set()
         for inbound_id, inbound in sorted(inbounds.items()):
