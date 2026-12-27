@@ -2244,7 +2244,13 @@ async def _native_twp_bridge_response(request: Request) -> HTMLResponse | None:
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
         "X-DNS-Prefetch-Control": "off",
-        "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        "Permissions-Policy": (
+            "accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), "
+            "display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), "
+            "hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), "
+            "picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), "
+            "screen-wake-lock=(), serial=(), usb=(), web-share=(), xr-spatial-tracking=()"
+        ),
     })
 
 
@@ -3750,7 +3756,18 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
         "ready": ready,
         "enabled": desired_enabled,
         "active": webproxy_active,
-        "status": "Active" if webproxy_active else ("Disabled" if not desired_enabled else ("Offline" if configured else "Not configured")),
+        "status": (
+            "Backend ready" if webproxy_active and webproxy_native_enabled()
+            else "Active" if webproxy_active
+            else "Disabled" if not desired_enabled
+            else "Offline" if configured
+            else "Not configured"
+        ),
+        "runtime_health": (
+            "Local MTProxy stats API and TCP listener are reachable; a real Telegram client-to-DC session is not verified."
+            if webproxy_native_enabled()
+            else "The official Telegram WEB relay readiness endpoint is responding."
+        ),
         "assigned_users": webproxy_users,
         "users_count": len(webproxy_users),
         "active_users": sum(1 for user in webproxy_users if user["active"]),
