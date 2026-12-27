@@ -625,6 +625,8 @@ def _native_twp_account(user_id: str, uplink: int, downlink: int, session_token:
     if primary is None:
         return
     primary["used_bytes"] = max(0, int(primary.get("used_bytes", 0) or 0)) + total
+    primary["up_bytes"] = max(0, int(primary.get("up_bytes", 0) or 0)) + max(0, int(uplink or 0))
+    primary["down_bytes"] = max(0, int(primary.get("down_bytes", 0) or 0)) + max(0, int(downlink or 0))
     stats["total_bytes"] += total
     hourly_traffic[datetime.now(IRAN_TZ).strftime("%H:00")] += total
     connection_id = NATIVE_TWP_CONNECTIONS.get(str(session_token))
