@@ -1139,6 +1139,37 @@ def is_link_expired(link: dict) -> bool:
     except Exception:
         return False
 
+def logical_user_profile_ids(link: dict | None, fallback_uuid: str | None = None) -> set[str]:
+    if not link:
+        return set()
+    group_id = str(link.get("user_group_id") or "")
+    if not group_id:
+        return {str(fallback_uuid)} if fallback_uuid else set()
+    return {
+        str(uid) for uid, profile in LINKS.items()
+        if str(profile.get("user_group_id") or "") == group_id
+    }
+
+
+def logical_user_used_bytes(link: dict | None) -> int:
+    """Aggregate traffic across all Inbound profiles belonging to one logical User."""
+    if not link:
+        return 0
+    profile_ids = logical_user_profile_ids(link)
+    if not profile_ids:
+        try:
+            return max(0, int(link.get("used_bytes", 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+    total = 0
+    for uid in profile_ids:
+        try:
+            total += max(0, int(LINKS[uid].get("used_bytes", 0) or 0))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return total
+
+
 def is_link_allowed(link: dict | None) -> bool:
     if link is None:
         return False
@@ -1150,8 +1181,11 @@ def is_link_allowed(link: dict | None) -> bool:
         return False
     if is_link_expired(link):
         return False
-    lb = link.get("limit_bytes", 0)
-    if lb > 0 and link.get("used_bytes", 0) >= lb:
+    try:
+        limit_bytes = int(link.get("limit_bytes", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    if limit_bytes > 0 and logical_user_used_bytes(link) >= limit_bytes:
         return False
     return True
 
@@ -1166,14 +1200,18 @@ def unique_ips_for_uuid(uuid: str) -> set:
     return {c.get("ip") for c in connections.values() if c.get("uuid") == uuid and c.get("ip")}
 
 def is_ip_allowed(link: dict | None, uuid: str, ip: str) -> bool:
-    """Check concurrent IP/user limits for a config. ip_limit=0 means unlimited.
-    An IP that already has a session for this config remains allowed for additional sessions."""
+    """Enforce the concurrent IP limit across all protocol profiles of a User."""
     if link is None:
         return False
     limit = int(link.get("ip_limit", 0) or 0)
     if limit <= 0:
         return True
-    ips = unique_ips_for_uuid(uuid)
+    profile_ids = logical_user_profile_ids(link, uuid) or {uuid}
+    ips = {
+        str(connection.get("ip"))
+        for connection in connections.values()
+        if str(connection.get("uuid") or "") in profile_ids and connection.get("ip")
+    }
     if ip in ips:
         return True
     return len(ips) < limit
@@ -1197,17 +1235,18 @@ _SUB_TOKEN_RE = _re.compile(r"^[A-Za-z0-9_-]{3,32}$")
 
 
 def find_link_by_key(key: str) -> tuple[str | None, dict | None]:
-    """Find a link by UUID first, then by custom sub_token."""
+    """Find a profile by UUID, shared User Sub Token, or logical User ID."""
     if not key:
         return None, None
-    # 1) UUID — O(1)
     if key in LINKS:
         return key, LINKS[key]
-    # 2) sub_token — O(n)
-    for uid, l in LINKS.items():
-        tok = (l.get("sub_token") or "").strip()
-        if tok and tok == key:
-            return uid, l
+    for uid, link in LINKS.items():
+        token = (link.get("sub_token") or "").strip()
+        if token and token.casefold() == key.casefold():
+            return uid, link
+    for uid, link in LINKS.items():
+        if str(link.get("user_group_id") or "") == key:
+            return uid, link
     return None, None
 
 
@@ -1219,11 +1258,15 @@ def normalize_sub_token(tok: str, ignore_uid: str | None = None) -> tuple[bool, 
         return True, ""  # Empty means keep it unset (optional)
     if not _SUB_TOKEN_RE.match(tok):
         return False, "Sub Token must be 3–32 characters and may contain letters, numbers, - and _"
-    # Check uniqueness
-    for uid, l in LINKS.items():
+    # Profiles belonging to the same logical User may share one Sub Token.
+    ignored_group = str((LINKS.get(ignore_uid) or {}).get("user_group_id") or "") if ignore_uid else ""
+    for uid, link in LINKS.items():
         if uid == ignore_uid:
             continue
-        if (l.get("sub_token") or "").strip() == tok:
+        other_group = str(link.get("user_group_id") or "")
+        if ignored_group and other_group == ignored_group:
+            continue
+        if (link.get("sub_token") or "").strip().casefold() == tok.casefold():
             return False, f"Sub Token \"{tok}\" is already in use"
     return True, tok
 
@@ -1296,25 +1339,68 @@ async def health():
 async def subscription_single(uuid: str, request: Request):
     import base64
     async with LINKS_LOCK:
-        real_uid, link = find_link_by_key(uuid)
-    if not link or not is_link_allowed(link):
+        real_uid, origin = find_link_by_key(uuid)
+        if not origin:
+            raise HTTPException(status_code=404, detail="not found or inactive")
+        group_id = str(origin.get("user_group_id") or real_uid)
+        profiles = [
+            (profile_id, dict(profile))
+            for profile_id, profile in LINKS.items()
+            if str(profile.get("user_group_id") or profile_id) == group_id
+        ]
+    active_profiles = [
+        (profile_id, profile) for profile_id, profile in profiles
+        if is_link_allowed(profile)
+    ]
+    if not active_profiles:
         raise HTTPException(status_code=404, detail="not found or inactive")
 
-    # Browser → UI
-    if is_browser_request(request):
-        try:
-            from public_page import get_single_config_page_html
-            return HTMLResponse(content=get_single_config_page_html(real_uid))
-        except ImportError:
-            pass
-
-    # Client → base64
     host = get_host(request)
-    vless = vless_link_for_link(link, real_uid, host)
-    content = base64.b64encode(vless.encode()).decode()
-    return Response(content=content, media_type="text/plain",
-                    headers={"profile-title": quote(link["label"]), "support-url": SUPPORT_URL})
+    lines = [
+        vless_link_for_link(profile, profile_id, host)
+        for profile_id, profile in active_profiles
+    ]
+    label = str(origin.get("label") or "User")
 
+    # One subscription endpoint returns all active protocol profiles for the User.
+    if is_browser_request(request):
+        from html import escape as html_escape
+        rows = "".join(
+            "<li><strong>" + html_escape(str(profile.get("protocol") or "")) +
+            "</strong><span>" + html_escape(str(profile.get("inbound_id") or "").replace("builtin-", "")) +
+            "</span></li>"
+            for _, profile in active_profiles
+        )
+        html = (
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>" + html_escape(label) + " · Subscription</title>"
+            "<style>body{margin:0;background:#0b1220;color:#e8f0ff;font:15px system-ui;"
+            "display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box}"
+            "main{width:min(560px,100%);background:#121d30;border:1px solid #263753;"
+            "border-radius:20px;padding:24px;box-sizing:border-box}h1{font-size:21px;margin:0 0 8px}"
+            "p{color:#a7b8d3;line-height:1.7}ul{list-style:none;padding:0;display:grid;gap:8px}"
+            "li{display:flex;justify-content:space-between;gap:12px;padding:12px;"
+            "border:1px solid #263753;border-radius:12px}li span{color:#8fa4c4}"
+            "code{display:block;overflow-wrap:anywhere;background:#0b1220;padding:12px;"
+            "border-radius:10px;color:#7dc7ff}</style><main><h1>" + html_escape(label) +
+            "</h1><p>This subscription contains " + str(len(active_profiles)) +
+            " active protocol profile(s). Add this URL to your VPN client to receive all of them.</p>"
+            "<ul>" + rows + "</ul><code>" + html_escape(str(request.url)) +
+            "</code></main></html>"
+        )
+        return HTMLResponse(content=html)
+
+    content = base64.b64encode("\n".join(lines).encode()).decode()
+    return Response(
+        content=content,
+        media_type="text/plain",
+        headers={
+            "profile-title": quote(label),
+            "support-url": SUPPORT_URL,
+            "profile-update-interval": "12",
+        },
+    )
 @app.get("/sub-all")
 async def subscription_all(request: Request):
     import base64
@@ -1891,6 +1977,7 @@ async def remove_link(uid: str) -> str | None:
             return None
         label = LINKS[uid].get("label", uid)
         sub_id = LINKS[uid].get("sub_id")
+        user_group_id = str(LINKS[uid].get("user_group_id") or uid)
         del LINKS[uid]
     if sub_id:
         async with SUBS_LOCK:
@@ -1898,6 +1985,11 @@ async def remove_link(uid: str) -> str | None:
                 ids = SUBS[sub_id].get("link_ids", [])
                 if uid in ids:
                     ids.remove(uid)
+    try:
+        from speed_limit import reset_bucket
+        reset_bucket(uid, group_id=user_group_id)
+    except Exception:
+        logger.debug("Could not reset speed bucket for removed profile %s", uid[:8], exc_info=True)
     await save_state()
     await _sync_xray_link(uid)
     log_activity("link", f'Config "{label}" deleted', "err")
@@ -2132,7 +2224,7 @@ async def list_links(request: Request, _=Depends(require_auth)):
     for uid, d in snap.items():
         proto = d.get("protocol", DEFAULT_PROTOCOL)
         tok = (d.get("sub_token") or "").strip()
-        sub_slug = tok if tok else uid
+        sub_slug = tok if tok else str(d.get("user_group_id") or uid)
         result.append({
             "uuid": uid,
             **d,
@@ -2258,9 +2350,11 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         # keep each protocol profile consistent. Activity and traffic counters
         # remain per-profile.
         shared_field_triggers = {
+            "active": "active",
             "label": "label",
             "note": "note",
             "custom_uid": "custom_uid",
+            "sub_token": "sub_token",
             "limit_bytes": "limit_value",
             "expires_at": "expires_days",
             "ip_limit": "ip_limit",
@@ -2277,6 +2371,11 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
             for profile_id, profile in group_profiles.items():
                 if profile_id != uid:
                     profile.update(shared_updates)
+        if body.get("reset_usage"):
+            for profile in group_profiles.values():
+                profile["used_bytes"] = 0
+                profile["up_bytes"] = 0
+                profile["down_bytes"] = 0
 
     if new_sub != "UNCHANGED":
         async with SUBS_LOCK:
@@ -2398,7 +2497,25 @@ async def list_users(request: Request, _=Depends(require_auth)):
             "allowed": is_link_allowed(link),
             "inbound": dict(inbound) if inbound else None,
         })
-    group_count = len({item["user_id"] for item in users})
+    grouped_profiles: dict[str, list[dict]] = {}
+    for item in users:
+        grouped_profiles.setdefault(item["user_id"], []).append(item)
+    for profiles in grouped_profiles.values():
+        profile_ids = {profile["uuid"] for profile in profiles}
+        used_total = sum(max(0, int(profile.get("used_bytes", 0) or 0)) for profile in profiles)
+        connected_user_ips = {
+            str(connection.get("ip"))
+            for connection in connections.values()
+            if str(connection.get("uuid") or "") in profile_ids and connection.get("ip")
+        }
+        first = profiles[0]
+        for profile in profiles:
+            profile["user_used_bytes"] = used_total
+            profile["user_limit_bytes"] = int(first.get("limit_bytes", 0) or 0)
+            profile["user_connected_ips"] = len(connected_user_ips)
+            profile["user_profile_count"] = len(profiles)
+            profile["user_sub_token"] = str(first.get("sub_token") or "")
+    group_count = len(grouped_profiles)
     return {"users": users, "count": group_count, "profiles_count": len(users)}
 
 
@@ -2441,7 +2558,8 @@ async def _load_selected_builtin_inbounds(inbound_ids: list[str]) -> list[dict]:
 
 def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme: str) -> dict:
     token = (link.get("sub_token") or "").strip()
-    sub_slug = token or uid
+    group_id = str(link.get("user_group_id") or uid)
+    sub_slug = token or group_id
     return {
         **link,
         "uuid": uid,
@@ -2509,9 +2627,8 @@ async def create_user(request: Request, _=Depends(require_auth)):
     scheme = get_scheme(request)
     try:
         for index, inbound in enumerate(selected_inbounds):
-            # A user-supplied subscription token belongs to the first profile
-            # only; sharing it across multiple links would make lookups ambiguous.
-            profile_token = token_result if index == 0 else ""
+            # The logical User has one Sub Token shared by every protocol profile.
+            profile_token = token_result
             uid, link = await make_link(
                 label=label,
                 limit_bytes=limit_bytes,
@@ -2590,6 +2707,7 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
                 port=int(inbound.get("port") or DEFAULT_PORT),
                 ip_limit=int(base.get("ip_limit", 0) or 0),
                 speed_limit_bytes=int(base.get("speed_limit_bytes", 0) or 0),
+                sub_token=base.get("sub_token") or "",
                 inbound_id=inbound["id"],
                 user_group_id=user_id,
                 custom_uid=base.get("custom_uid") or "",

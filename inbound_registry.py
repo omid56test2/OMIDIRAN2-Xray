@@ -161,6 +161,25 @@ def ensure_builtin_inbounds(
             link["inbound_id"] = builtin_id
             changed = True
 
+    # A logical User has one Sub Token across all of their protocol profiles.
+    # Older app versions stored it only on the first selected Inbound; migrate
+    # that token to the remaining profiles without changing the token itself.
+    grouped_links: dict[str, list[dict[str, Any]]] = {}
+    for uid, link in links.items():
+        group_id = str(link.get("user_group_id") or uid)
+        grouped_links.setdefault(group_id, []).append(link)
+    for group_links in grouped_links.values():
+        shared_token = next(
+            (str(link.get("sub_token") or "").strip() for link in group_links
+             if str(link.get("sub_token") or "").strip()),
+            "",
+        )
+        if shared_token:
+            for link in group_links:
+                if link.get("sub_token") != shared_token:
+                    link["sub_token"] = shared_token
+                    changed = True
+
     # Remove obsolete editable WS profiles after links have been moved to the
     # four system-managed profiles. Keep legacy XHTTP records readable.
     for inbound_id, inbound in list(inbounds.items()):

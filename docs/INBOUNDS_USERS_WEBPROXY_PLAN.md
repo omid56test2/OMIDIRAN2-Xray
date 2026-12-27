@@ -79,3 +79,14 @@ Before enabling it in the panel, verify hosting constraints: public TLS hostname
 - No new XHTTP profiles; old XHTTP data remains read-only compatibility.
 - No Telegram WEB implementation in this phase.
 - No claim that public edge TLS/WebSocket connectivity is validated until it is tested through the actual Altare staging hostname.
+
+
+## User-level Subscription and Local UI Preview
+
+In the local-preview User Manager iteration, every logical User has one shared Sub Token and one subscription URL. The URL returns a single base64 subscription containing every active VLESS, VMess, Trojan and Shadowsocks profile assigned to that User. Older records where the token was stored only on the first profile are migrated on startup.
+
+Quota usage, concurrent IP limits and speed throttling are enforced across the User's selected Inbounds as one account policy. Per-profile credentials remain distinct, but the subscription and account settings are shared.
+
+The dashboard User card exposes one subscription URL, one account-level edit action and one delete action. Inbound membership is listed for reference, and additional fixed Inbounds may be attached to the User. The Groups page is hidden from the dashboard; legacy subscription-group records and API routes are retained for backward compatibility.
+
+For Windows visual testing, use the isolated local Docker preview documented in [LOCAL_WINDOWS_PREVIEW.md](LOCAL_WINDOWS_PREVIEW.md). This does not deploy to Altare or modify production state.

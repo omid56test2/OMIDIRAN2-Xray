@@ -19,7 +19,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn('id="nl-inbounds-list"', DASHBOARD_HTML)
         self.assertIn('id="nl-custom-uid"', DASHBOARD_HTML)
         self.assertIn("async function addInboundToUser", DASHBOARD_HTML)
-        self.assertIn("user-group-profiles", DASHBOARD_HTML)
+        self.assertIn("user-profile-list", DASHBOARD_HTML)
         self.assertIn("'shadowsocks-ws':['Shadowsocks · WS'", DASHBOARD_HTML)
         self.assertNotIn('id="nl-inbound"', DASHBOARD_HTML)
         self.assertNotIn('onclick="createInbound()"', DASHBOARD_HTML)
@@ -28,15 +28,37 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn("async function createInbound()", DASHBOARD_HTML)
         self.assertNotIn("async function toggleInbound(", DASHBOARD_HTML)
 
-    def test_inbound_settings_are_hidden_from_user_edit_and_profile_removal_is_grouped(self):
-        self.assertIn('id="el-inbound-tuning"', DASHBOARD_HTML)
-        self.assertIn('id="el-port-wrap"', DASHBOARD_HTML)
-        self.assertIn('id="el-inbound-lock-note"', DASHBOARD_HTML)
-        self.assertIn("tuning.style.display=inboundManaged?'none':''", DASHBOARD_HTML)
-        self.assertIn("if(!inboundManaged)Object.assign(body,{fingerprint,alpn,port})", DASHBOARD_HTML)
-        self.assertIn("removeInboundFromUser", DASHBOARD_HTML)
-        self.assertIn("/inbounds/'+encodeURIComponent(inboundId)", DASHBOARD_HTML)
-        self.assertNotIn("onclick=\"deleteLink('${l.uuid}')\"", DASHBOARD_HTML)
+    def test_user_editor_contains_account_fields_but_no_inbound_tuning(self):
+        self.assertIn('id="el-custom-uid"', DASHBOARD_HTML)
+        self.assertIn('id="el-token"', DASHBOARD_HTML)
+        self.assertIn('id="el-exp"', DASHBOARD_HTML)
+        self.assertIn('id="el-iplimit"', DASHBOARD_HTML)
+        self.assertIn('id="el-speed"', DASHBOARD_HTML)
+        self.assertNotIn('id="el-fp"', DASHBOARD_HTML)
+        self.assertNotIn('id="el-alpn"', DASHBOARD_HTML)
+        self.assertNotIn('id="el-port"', DASHBOARD_HTML)
+        self.assertIn("function openEditUser", DASHBOARD_HTML)
+        self.assertIn("async function saveEditLink", DASHBOARD_HTML)
+
+    def test_user_card_has_one_subscription_and_no_per_profile_management(self):
+        self.assertIn("user-subscription-row", DASHBOARD_HTML)
+        self.assertIn("copyUserSubscription", DASHBOARD_HTML)
+        self.assertIn("showQR(", DASHBOARD_HTML)
+        self.assertIn("deleteUserGroup", DASHBOARD_HTML)
+        self.assertIn("openEditUser", DASHBOARD_HTML)
+        self.assertNotIn("openEditLink(", DASHBOARD_HTML)
+        self.assertNotIn("toggleActive(", DASHBOARD_HTML)
+        self.assertNotIn("resetUsage(", DASHBOARD_HTML)
+        self.assertNotIn("removeInboundFromUser(", DASHBOARD_HTML)
+        self.assertNotIn("deleteLink(", DASHBOARD_HTML)
+
+    def test_groups_management_ui_is_removed(self):
+        self.assertNotIn('id="pg-subgroups"', DASHBOARD_HTML)
+        self.assertNotIn('data-pg="subgroups"', DASHBOARD_HTML)
+        self.assertNotIn('id="modal-links"', DASHBOARD_HTML)
+        self.assertNotIn('id="modal-create-sub"', DASHBOARD_HTML)
+        self.assertNotIn("async function loadSubs()", DASHBOARD_HTML)
+        self.assertNotIn("async function saveSubLinks", DASHBOARD_HTML)
 
     def test_all_new_protocols_are_named_in_the_dashboard(self):
         for label in (

@@ -49,9 +49,11 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.original_inbounds = dict(main.INBOUNDS)
         self.original_subs = dict(main.SUBS)
         self.original_manager = main.XRAY_MANAGER
+        self.original_connections = dict(main.connections)
 
         main.LINKS.clear()
         main.INBOUNDS.clear()
+        main.connections.clear()
         main.SUBS.clear()
         main.XRAY_MANAGER = None
         ensure_builtin_inbounds(main.INBOUNDS, main.LINKS)
@@ -75,6 +77,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.SUBS.clear()
         main.SUBS.update(self.original_subs)
         main.XRAY_MANAGER = self.original_manager
+        main.connections.clear()
+        main.connections.update(self.original_connections)
 
     async def test_one_logical_user_can_own_all_four_inbounds(self):
         created = await main.create_user(make_request({
@@ -160,6 +164,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             "ip_limit": 3,
             "speed_limit_value": 9,
             "speed_limit_unit": "MBIT",
+            "sub_token": "OMID-UPDATED",
         }))
 
         grouped = [
@@ -169,6 +174,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(grouped), 4)
         self.assertEqual({link["label"] for link in grouped}, {"After edit"})
         self.assertEqual({link["custom_uid"] for link in grouped}, {"telegram-77-iran5090"})
+        self.assertEqual({link["sub_token"] for link in grouped}, {"OMID-UPDATED"})
         self.assertEqual({link["note"] for link in grouped}, {"shared note"})
         self.assertEqual({link["limit_bytes"] for link in grouped}, {7 * 1024 ** 3})
         self.assertEqual({link["ip_limit"] for link in grouped}, {3})
@@ -207,6 +213,66 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         second_link = main.LINKS[second["profiles"][0]["uuid"]]
         self.assertEqual(first_link["custom_uid"], "telegram-100-iran5090")
         self.assertEqual(second_link["custom_uid"], "telegram-200-iran5090")
+
+    async def test_shared_user_subscription_returns_every_active_protocol(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Subscription user",
+            "sub_token": "OMID-MULTI",
+            "limit_value": 1,
+            "limit_unit": "GB",
+        }))
+        profiles = created["profiles"]
+        self.assertEqual({profile["sub_token"] for profile in profiles}, {"OMID-MULTI"})
+        self.assertEqual(len({profile["sub_url"] for profile in profiles}), 1)
+
+        response = await main.subscription_single("OMID-MULTI", make_request(method="GET"))
+        import base64
+        body = base64.b64decode(response.body).decode()
+        lines = [line for line in body.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(line.startswith("vless://") for line in lines))
+        self.assertTrue(any(line.startswith("ss://") for line in lines))
+
+    async def test_subscription_without_custom_token_uses_logical_user_id(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vmess-ws", "builtin-trojan-ws"],
+            "email": "No token user",
+        }))
+        user_id = created["user_id"]
+        self.assertTrue(all(profile["sub_url"].endswith("/sub/" + user_id) for profile in created["profiles"]))
+        response = await main.subscription_single(user_id, make_request(method="GET"))
+        import base64
+        body = base64.b64decode(response.body).decode()
+        lines = [line for line in body.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(line.startswith("vmess://") for line in lines))
+        self.assertTrue(any(line.startswith("trojan://") for line in lines))
+
+    async def test_user_quota_and_ip_limit_are_aggregated_across_profiles(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Shared limits",
+            "limit_value": 1,
+            "limit_unit": "GB",
+            "ip_limit": 1,
+        }))
+        profiles = created["profiles"]
+        first_id, second_id = profiles[0]["uuid"], profiles[1]["uuid"]
+        main.LINKS[first_id]["used_bytes"] = 700 * 1024 ** 2
+        main.LINKS[second_id]["used_bytes"] = 200 * 1024 ** 2
+        self.assertEqual(main.logical_user_used_bytes(main.LINKS[first_id]), 900 * 1024 ** 2)
+        self.assertTrue(main.is_link_allowed(main.LINKS[first_id]))
+        self.assertTrue(main.is_link_allowed(main.LINKS[second_id]))
+
+        main.connections.clear()
+        main.connections["session-one"] = {"uuid": first_id, "ip": "198.51.100.10"}
+        self.assertFalse(main.is_ip_allowed(main.LINKS[second_id], second_id, "198.51.100.20"))
+        self.assertTrue(main.is_ip_allowed(main.LINKS[second_id], second_id, "198.51.100.10"))
+
+        main.LINKS[second_id]["used_bytes"] = 400 * 1024 ** 2
+        self.assertEqual(main.logical_user_used_bytes(main.LINKS[first_id]), 1100 * 1024 ** 2)
+        self.assertFalse(main.is_link_allowed(main.LINKS[first_id]))
 
     async def test_fixed_inbounds_cannot_be_created_edited_or_deleted(self):
         with self.assertRaises(HTTPException) as create_error:

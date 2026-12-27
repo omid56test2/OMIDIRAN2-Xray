@@ -194,6 +194,30 @@ class InboundRegistryTests(unittest.TestCase):
         )
         self.assertFalse(any(key.startswith("old-inbound-") for key in old_inbounds))
 
+    def test_one_user_sub_token_is_migrated_to_every_profile(self):
+        inbounds = {}
+        links = {
+            "profile-vless": {
+                "protocol": "vless-ws",
+                "inbound_id": "old-vless-ws",
+                "user_group_id": "one-logical-user",
+                "sub_token": "OMID-SHARED",
+                "used_bytes": 100,
+            },
+            "profile-ss": {
+                "protocol": "shadowsocks-ws",
+                "inbound_id": "old-shadowsocks-ws",
+                "user_group_id": "one-logical-user",
+                "sub_token": "",
+                "used_bytes": 200,
+            },
+        }
+        changed = ensure_builtin_inbounds(inbounds, links)
+        self.assertTrue(changed)
+        self.assertEqual(links["profile-vless"]["sub_token"], "OMID-SHARED")
+        self.assertEqual(links["profile-ss"]["sub_token"], "OMID-SHARED")
+        self.assertEqual(links["profile-vless"]["user_group_id"], links["profile-ss"]["user_group_id"])
+
     def test_bad_port_is_rejected(self):
         with self.assertRaises(ValueError):
             create_inbound_record({"remark": "bad", "protocol": "vless-ws", "port": 70000})

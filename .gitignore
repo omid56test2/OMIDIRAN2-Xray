@@ -13,3 +13,4 @@ gateway_secret.key
 *.tmp
 xray
 xray.zip
+data-local/

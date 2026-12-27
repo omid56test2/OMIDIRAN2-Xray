@@ -72,11 +72,15 @@ async def throttle(uuid: str, nbytes: int):
     rate = int((link or {}).get("speed_limit_bytes", 0) or 0)
     if rate <= 0:
         return
-    bucket = _get_bucket(uuid, rate)
+    # A User has one shared bandwidth bucket across all selected Inbounds.
+    bucket_key = str((link or {}).get("user_group_id") or uuid)
+    bucket = _get_bucket(bucket_key, rate)
     await bucket.consume(nbytes)
 
 
-def reset_bucket(uuid: str):
-    """وقتی محدودیت سرعت یک کانفیگ از پنل تغییر کرد یا کانفیگ حذف شد صدا زده می‌شه،
-    تا بافر توکن قدیمی پاک بشه (نرخ جدید در فراخوانی بعدی throttle از نو ساخته می‌شه)."""
+def reset_bucket(uuid: str, group_id: str | None = None):
+    """Reset the relevant account-level bucket after policy changes or deletion."""
+    link = LINKS.get(uuid)
+    group_key = str(group_id or (link or {}).get("user_group_id") or uuid)
     _buckets.pop(uuid, None)
+    _buckets.pop(group_key, None)

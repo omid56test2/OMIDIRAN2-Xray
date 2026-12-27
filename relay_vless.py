@@ -49,14 +49,16 @@ def _ws_client_ip(ws: WebSocket) -> str:
 async def _check_and_account(uid: str, amount: int, direction: str) -> int:
     # Check the remaining quota and account only the bytes that can be relayed.
     # The lock makes upload/download accounting atomic across simultaneous tasks.
-    from main import LINKS_LOCK, LINKS, is_link_allowed, stats, hourly_traffic, now_ir
+    from main import LINKS_LOCK, LINKS, is_link_allowed, logical_user_used_bytes, stats, hourly_traffic, now_ir
 
     async with LINKS_LOCK:
         link = LINKS.get(uid)
         if not link or not is_link_allowed(link):
             return 0
 
-        accepted = quota_allowance(link, amount)
+        quota_link = dict(link)
+        quota_link["used_bytes"] = logical_user_used_bytes(link)
+        accepted = quota_allowance(quota_link, amount)
         if accepted <= 0:
             return 0
 
@@ -75,13 +77,15 @@ async def check_and_use(uid: str, amount: int, direction: str = "") -> bool:
     VMess treats each frame as an indivisible encrypted record, so accept it
     only when the complete frame fits in the remaining quota.
     """
-    from main import LINKS_LOCK, LINKS, is_link_allowed, stats, hourly_traffic, now_ir
+    from main import LINKS_LOCK, LINKS, is_link_allowed, logical_user_used_bytes, stats, hourly_traffic, now_ir
 
     async with LINKS_LOCK:
         link = LINKS.get(uid)
         if not link or not is_link_allowed(link):
             return False
-        accepted = quota_allowance(link, amount)
+        quota_link = dict(link)
+        quota_link["used_bytes"] = logical_user_used_bytes(link)
+        accepted = quota_allowance(quota_link, amount)
         if accepted != amount:
             return False
 
