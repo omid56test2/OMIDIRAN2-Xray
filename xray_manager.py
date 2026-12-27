@@ -88,7 +88,7 @@ class XrayManager:
         if family not in _SUPPORTED_FAMILIES or transport != "ws":
             return False
         if inbounds is not None:
-            inbound_id = str(link.get("inbound_id") or "")
+            inbound_id = XrayManager._link_inbound_id(uid, link)
             inbound = inbounds.get(inbound_id)
             if not XrayManager._is_runtime_inbound(inbound):
                 return False
