@@ -133,11 +133,16 @@ async def websocket_tunnel(ws: WebSocket, uuid: str):
 
     upstream = None
     try:
-        # The user's public /ws/{uuid} path is deliberately not passed to Xray.
-        # VLESS identity remains in the protocol header; Xray uses one private
-        # transport path for all users and validates the UUID itself.
+        # Each user is pinned to the private listener for its selected
+        # Inbound. The public /ws/{uuid} path is never forwarded to Xray.
+        from main import XRAY_MANAGER
+        upstream_url = (
+            XRAY_MANAGER.get_ws_url(link.get("inbound_id"))
+            if XRAY_MANAGER is not None and XRAY_MANAGER.running
+            else XRAY_WS_URL
+        )
         async with websockets.connect(
-            XRAY_WS_URL,
+            upstream_url,
             open_timeout=8,
             close_timeout=5,
             ping_interval=20,
