@@ -268,7 +268,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("OMID Network", html)
         self.assertIn('id="tab-configs"', html)
         self.assertIn('const SUB_PATH = "sub";', html)
-        self.assertIn('/api/public/sub/OMID-PUBLIC', html)
+        self.assertIn('const url = "/api/public/sub/"+UUID_KEY', html)
         self.assertNotIn("This subscription contains", html)
 
     async def test_shared_user_public_data_uses_aggregate_quota_and_all_profiles(self):
