@@ -1261,7 +1261,7 @@ function renderConfigCard(l, idx){
   const sharedUser = !!state.data?.shared_user;
   const usageMarkup = sharedUser
     ? '<div class="cfg-usage-labels"><span>'+t("profile_traffic")+': '+esc(usedTxt)+'</span><span>'+t("account_quota_shared")+'</span></div>'
-    : '<div class="cfg-usage"><div class="usage-track"><div class="usage-fill" style="width:'+pct+'%"></div></div><div class="cfg-usage-labels"><span>'+esc(usedTxt)+'</span><span>'+esc(limitTxt)+'</span></div></div>';
+    : '<div class="usage-track"><div class="usage-fill" style="width:'+pct+'%"></div></div><div class="cfg-usage-labels"><span>'+esc(usedTxt)+'</span><span>'+esc(limitTxt)+'</span></div>';
   const cls = !l.active ? "off" : "";
   const conns = l.connections || 0;
   return `
