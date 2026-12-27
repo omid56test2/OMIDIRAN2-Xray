@@ -67,6 +67,34 @@ class XrayManagerTests(unittest.TestCase):
         legacy = self.manager._xray_user("legacy-profile", user("legacy-profile", "vless-ws"), "vless")
         self.assertEqual(legacy["email"], "omid-legacy-profile")
 
+    def test_custom_client_uuid_is_used_for_native_xray_credentials(self):
+        client_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        expected = {
+            "vless": {"id": client_uuid},
+            "vmess": {"id": client_uuid},
+            "trojan": {"password": client_uuid},
+            "shadowsocks": {"password": client_uuid},
+        }
+        protocols = {
+            "vless": "vless-ws",
+            "vmess": "vmess-ws",
+            "trojan": "trojan-ws",
+            "shadowsocks": "shadowsocks-ws",
+        }
+        for family, protocol in protocols.items():
+            with self.subTest(family=family):
+                profile = user(
+                    "internal-profile-id",
+                    protocol,
+                    "builtin-" + protocol,
+                    client_uuid=client_uuid,
+                    password=client_uuid,
+                    ss_password=client_uuid,
+                )
+                xray_user = self.manager._xray_user("internal-profile-id", profile, family)
+                for key, value in expected[family].items():
+                    self.assertEqual(xray_user[key], value)
+
     def test_xhttp_profiles_remain_on_the_existing_adapter(self):
         for protocol in (
             "vless-xhttp-packet-up", "vless-xhttp-stream-up",
