@@ -71,7 +71,15 @@ class InboundRegistryTests(unittest.TestCase):
         })
         self.assertEqual(record["protocol"], "vless-ws")
         self.assertEqual(record["transport"], "ws")
-        self.assertEqual(record["runtime_mode"], "existing-relay")
+        self.assertEqual(record["runtime_mode"], "xray-core")
+
+        xhttp = create_inbound_record({
+            "remark": "XHTTP",
+            "protocol": "vless-xhttp-packet-up",
+            "port": 443,
+            "security": "tls",
+        })
+        self.assertEqual(xhttp["runtime_mode"], "existing-relay")
 
         with self.assertRaises(ValueError):
             create_inbound_record({"remark": "bad", "protocol": "vless-httpupgrade", "port": 443})
