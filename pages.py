@@ -125,6 +125,9 @@ Object.assign(OMID_EN_TO_FA,{
   "No users assigned":"هنوز کاربری تخصیص نیافته",
   "System Inbound · Cannot be deleted":"اینباند سیستمی · حذف‌کردنی نیست",
   "Not configured":"پیکربندی نشده",
+  "Relay setup required":"راه‌اندازی رله لازم است",
+  "Configure relay":"پیکربندی رله",
+  "Set WEBPROXY_ENABLED=1 and WEBPROXY_PUBLIC_HOSTNAME to the public panel hostname, then restart the container.":"متغیرهای WEBPROXY_ENABLED=1 و WEBPROXY_PUBLIC_HOSTNAME را با دامنه عمومی پنل تنظیم کنید و کانتینر را دوباره راه‌اندازی کنید.",
   "Offline":"آفلاین",
   "Enable":"فعال‌سازی",
   "Disable":"غیرفعال‌سازی",
@@ -938,6 +941,8 @@ __DASHBOARD_CSS__
 .inbound-info-muted{font-size:12px;color:var(--t3)}
 .webproxy-inbound-footer{gap:10px}
 .webproxy-inbound-footer button:disabled{opacity:.45;cursor:not-allowed}
+.webproxy-config-hint{display:flex;flex-direction:column;gap:4px;padding:10px 12px;margin:12px 0;border:1px solid var(--amber-t);border-radius:11px;background:var(--amber-bg);color:var(--amber-t);font-size:11px;line-height:1.55}
+.webproxy-config-hint b{font-size:11px}
 .user-webproxy-chip{color:#229ED9!important;border-color:rgba(34,158,217,.35)!important}
 .user-webproxy-action{color:#229ED9!important}
 .user-inbound-choice-webproxy{border-color:rgba(34,158,217,.35)}
@@ -1962,7 +1967,10 @@ async function loadInbounds(){
         const status=String(inb.status||'Not configured');
         const statusTone=inb.active?'active':(!inb.enabled?'disabled':'offline');
         const canEnable=!!(inb.configured&&inb.ready);
-        const toggleDisabled=!inb.enabled&&!canEnable;
+        const toggleDisabled=!inb.configured||(!inb.enabled&&!canEnable);
+        const actionLabel=!inb.configured?'Configure relay':(inb.enabled?'Disable':'Enable');
+        const actionIcon=!inb.configured?'ti-settings':(inb.enabled?'ti-player-pause':'ti-player-play');
+        const setupHint=!inb.configured?'<div class="webproxy-config-hint"><b>Relay setup required</b><span>Set WEBPROXY_ENABLED=1 and WEBPROXY_PUBLIC_HOSTNAME to the public panel hostname, then restart the container.</span></div>':'';
         const bridge=inb.bridge_url||'';
         return '<article class="inbound-info-card inbound-info-card-webproxy">'+
           '<div class="inbound-info-head"><div class="inbound-info-identity">'+
@@ -1977,11 +1985,12 @@ async function loadInbounds(){
             details('<i class="ti ti-server"></i> Internal relay port',String(inb.internal_port||8080))+
             details('<i class="ti ti-window"></i> Bridge',bridge?'<a href="'+esc(bridge)+'" target="_blank" rel="noopener">'+esc(bridge)+'</a>':'Not configured',true,true)+
           '</div>'+
+          setupHint+
           '<div class="webproxy-assigned-block"><div class="inbound-info-key"><i class="ti ti-users"></i> Assigned users · '+(Number(inb.users_count)||0)+' · '+(Number(inb.active_users)||0)+' active</div>'+
             '<div class="webproxy-assigned-list">'+assignedHtml+'</div></div>'+
           '<div class="inbound-info-footer webproxy-inbound-footer"><span><i class="ti ti-lock"></i> System Inbound · Cannot be deleted</span>'+
             '<button type="button" class="btn btn-sm '+(inb.enabled?'btn-d':'btn-p')+'" onclick="toggleWebProxyInbound('+(inb.enabled?'false':'true')+')" '+(toggleDisabled?'disabled':'')+'>'+
-              '<i class="ti '+(inb.enabled?'ti-player-pause':'ti-player-play')+'"></i> '+(inb.enabled?'Disable':'Enable')+'</button></div>'+
+              '<i class="ti '+actionIcon+'"></i> '+actionLabel+'</button></div>'+
         '</article>';
       }
       const protocol=String(inb.protocol||'').split('-')[0];
