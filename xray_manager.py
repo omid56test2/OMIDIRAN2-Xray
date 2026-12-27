@@ -53,6 +53,12 @@ class XrayManager:
         return "omid-" + str(uid).strip().lower()
 
     @staticmethod
+    def _link_inbound_id(uid: str, link: dict[str, Any]) -> str:
+        return str(link.get("inbound_id") or legacy_inbound_id(
+            link.get("protocol"), link.get("port", 443)
+        ))
+
+    @staticmethod
     def _tag(inbound_id: str) -> str:
         return "omid-in-" + hashlib.sha256(str(inbound_id).encode("utf-8")).hexdigest()[:16]
 
@@ -68,7 +74,7 @@ class XrayManager:
         if family not in _SUPPORTED_FAMILIES or transport != "ws":
             return False
         runtime_mode = str(inbound.get("runtime_mode") or "")
-        return runtime_mode in ("", "xray-core", "existing-relay") and inbound.get("transport", "ws") == "ws"
+        return runtime_mode in ("", "xray-core") and inbound.get("transport", "ws") == "ws"
 
     @staticmethod
     def _eligible(
@@ -105,6 +111,39 @@ class XrayManager:
                 return False
         return True
 
+    def _new_target(
+        self,
+        inbound_id: str,
+        inbound: dict[str, Any],
+        reserved_ports: set[int] | None = None,
+    ) -> dict[str, Any]:
+        """Allocate one deterministic loopback listener without moving live listeners."""
+        digest = hashlib.sha256(str(inbound_id).encode("utf-8")).digest()
+        used_ports = set(reserved_ports or ())
+        used_ports.update(
+            int(target["port"]) for target in self._targets.values()
+            if target.get("port") is not None
+        )
+        if normalize_protocol(inbound.get("protocol")) == "vless-ws" and inbound.get("source") == "legacy-migration":
+            candidate = self.listen_port
+        else:
+            candidate = 12000 + (int.from_bytes(digest[:2], "big") % 30000)
+        start = candidate
+        while candidate in used_ports or candidate == self.api_port:
+            candidate += 1
+            if candidate > 62000:
+                candidate = 12000
+            if candidate == start:
+                raise RuntimeError("No free private Xray listener ports are available.")
+        return {
+            "tag": self._tag(inbound_id),
+            "host": self.listen_host,
+            "port": candidate,
+            "path": self._path(inbound_id),
+            "protocol": normalize_protocol(inbound.get("protocol")),
+            "family": protocol_parts(inbound.get("protocol"))[0],
+        }
+
     def _allocate_targets(
         self,
         inbounds: dict[str, dict[str, Any]],
@@ -114,26 +153,9 @@ class XrayManager:
         for inbound_id, inbound in sorted(inbounds.items()):
             if not self._is_runtime_inbound(inbound):
                 continue
-            digest = hashlib.sha256(str(inbound_id).encode("utf-8")).digest()
-            # Stable, private high ports. The first legacy VLESS WS profile keeps
-            # the previous default 10001 listener for operational continuity.
-            if normalize_protocol(inbound.get("protocol")) == "vless-ws" and inbound.get("source") == "legacy-migration":
-                candidate = self.listen_port
-            else:
-                candidate = 12000 + (int.from_bytes(digest[:2], "big") % 30000)
-            while candidate in used_ports or candidate == self.api_port:
-                candidate += 1
-                if candidate > 62000:
-                    candidate = 12000
-            used_ports.add(candidate)
-            targets[inbound_id] = {
-                "tag": self._tag(inbound_id),
-                "host": self.listen_host,
-                "port": candidate,
-                "path": self._path(inbound_id),
-                "protocol": normalize_protocol(inbound.get("protocol")),
-                "family": protocol_parts(inbound.get("protocol"))[0],
-            }
+            target = self._new_target(inbound_id, inbound, used_ports)
+            targets[inbound_id] = target
+            used_ports.add(int(target["port"]))
         return targets
 
     @staticmethod
@@ -166,7 +188,7 @@ class XrayManager:
         users = [
             self._xray_user(uid, link, family)
             for uid, link in links.items()
-            if str(link.get("inbound_id") or "") == inbound_id
+            if self._link_inbound_id(uid, link) == inbound_id
             and self._eligible(uid, link, {inbound_id: inbound})
         ]
         settings: dict[str, Any] = {"users": users}
@@ -347,14 +369,16 @@ class XrayManager:
             return
         # All managed users are removed together with the handler. API removals
         # are idempotent from this manager's perspective.
-        for uid, (managed_inbound_id, _email) in list(self._managed.items()):
-            if managed_inbound_id == inbound_id:
-                self._managed.pop(uid, None)
         output = await self._run_cli(
-            "api", "rmi", f"--server={self.api_addr}", "-tags", target["tag"]
+            "api", "rmi", f"--server={self.api_addr}", target["tag"]
         )
         logger.info("Xray Inbound removed: %s %s", target["tag"], output[-160:])
+        self._managed = {
+            uid: managed for uid, managed in self._managed.items()
+            if managed[0] != inbound_id
+        }
         self._inbounds.pop(inbound_id, None)
+        self._targets.pop(inbound_id, None)
 
     async def _add_user(self, uid: str, link: dict[str, Any], inbound_id: str) -> None:
         inbound = self._inbounds.get(inbound_id)
@@ -447,7 +471,7 @@ class XrayManager:
             if iid in self._targets and self._is_runtime_inbound(item)
         }
         self._managed = {
-            uid: (str(link.get("inbound_id") or legacy_inbound_id(link.get("protocol"), link.get("port", 443))), self._email(uid))
+            uid: (self._link_inbound_id(uid, link), self._email(uid))
             for uid, link in snapshot.items()
             if self._eligible(uid, link, inbound_snapshot)
         }
@@ -469,9 +493,7 @@ class XrayManager:
             if desired and not exists:
                 # Allocate a stable private listener without disturbing current
                 # sessions, then register it through Xray HandlerService.
-                candidates = dict(self._inbounds)
-                candidates[inbound_id] = dict(inbound or {})
-                self._targets.update(self._allocate_targets(candidates))
+                self._targets[inbound_id] = self._new_target(inbound_id, inbound or {})
                 await self._add_inbound(inbound_id, inbound or {})
             elif exists and not desired:
                 await self._remove_inbound(inbound_id)
@@ -511,18 +533,16 @@ class XrayManager:
                 logger.exception("Could not remove Xray Inbound %s", iid[:12])
         for iid in sorted(set(desired_inbounds) - set(self._inbounds)):
             try:
-                candidates = dict(self._inbounds)
-                candidates[iid] = desired_inbounds[iid]
-                self._targets.update(self._allocate_targets(candidates))
+                self._targets[iid] = self._new_target(iid, desired_inbounds[iid])
                 await self._add_inbound(iid, desired_inbounds[iid])
             except Exception:
                 logger.exception("Could not add Xray Inbound %s", iid[:12])
 
         desired_users = {
-            uid: (str(link.get("inbound_id") or ""), link)
+            uid: (self._link_inbound_id(uid, link), link)
             for uid, link in snapshot.items()
             if self._eligible(uid, link, inbound_snapshot)
-            and str(link.get("inbound_id") or "") in self._inbounds
+            and self._link_inbound_id(uid, link) in self._inbounds
         }
         for uid in sorted(set(self._managed) - set(desired_users)):
             try:
