@@ -2172,8 +2172,8 @@ async def update_inbound(inbound_id: str, request: Request, _=Depends(require_au
                 port = int(body["port"])
             except (TypeError, ValueError):
                 raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
-            if not 1 <= port <= 65535:
-                raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
+            if port != DEFAULT_PORT:
+                raise HTTPException(status_code=400, detail="Only public ingress port 443 is available until independent inbound listeners are implemented.")
             inbound["port"] = port
         if "fingerprint" in body:
             from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
