@@ -942,6 +942,8 @@ const I18N = {
     usage:"Usage",
     no_configs:"No configurations",
     unlimited:"Unlimited",
+    profile_traffic:"Traffic on this Inbound",
+    account_quota_shared:"Shared User quota",
     empty_title:"No configurations to display",
     empty_sub:"There are no configurations in this group yet",
   },
@@ -986,6 +988,8 @@ const I18N = {
     usage:"مصرف",
     no_configs:"کانفیگی وجود ندارد",
     unlimited:"نامحدود",
+    profile_traffic:"مصرف این اینباند",
+    account_quota_shared:"سهمیه مشترک کاربر",
     empty_title:"کانفیگی برای نمایش نیست",
     empty_sub:"هنوز هیچ کانفیگی در این گروه نیست",
   }
@@ -1004,6 +1008,7 @@ const CLIENTS = [
 ];
 
 const UUID_KEY = "__UUID_KEY__";
+const SUB_PATH = "__SUB_PATH__";
 const STORAGE_PREFIX = "omid_pub_";
 let state = {
   data: null,
@@ -1165,7 +1170,7 @@ function showSubQR(){
 }
 
 function getSubUrl(){
-  const base = state.data?.sub_url || (location.protocol+"//"+location.host+"/sub-group/"+UUID_KEY);
+  const base = state.data?.sub_url || (location.protocol+"//"+location.host+"/"+SUB_PATH+"/"+UUID_KEY);
   return state.savedPw ? base + "?pw=" + encodeURIComponent(state.savedPw) : base;
 }
 
@@ -1253,6 +1258,10 @@ function renderConfigCard(l, idx){
   const pct = l.limit_bytes===0 ? 0 : Math.min(100, (l.used_bytes/l.limit_bytes)*100);
   const limitTxt = l.limit_bytes===0 ? t("unlimited") : fmtBytes(l.limit_bytes);
   const usedTxt = fmtBytes(l.used_bytes);
+  const sharedUser = !!state.data?.shared_user;
+  const usageMarkup = sharedUser
+    ? '<div class="cfg-usage-labels"><span>'+t("profile_traffic")+': '+esc(usedTxt)+'</span><span>'+t("account_quota_shared")+'</span></div>'
+    : '<div class="cfg-usage"><div class="usage-track"><div class="usage-fill" style="width:'+pct+'%"></div></div><div class="cfg-usage-labels"><span>'+esc(usedTxt)+'</span><span>'+esc(limitTxt)+'</span></div></div>';
   const cls = !l.active ? "off" : "";
   const conns = l.connections || 0;
   return `
@@ -1268,13 +1277,7 @@ function renderConfigCard(l, idx){
               : '<span class="chip red"><i class="ti ti-circle-x"></i> Off</span>'}
             ${conns>0 ? '<span class="chip amber"><i class="ti ti-plug-connected"></i> '+conns+'</span>' : ''}
           </div>
-          <div class="cfg-usage">
-            <div class="usage-track"><div class="usage-fill" style="width:${pct}%"></div></div>
-            <div class="cfg-usage-labels">
-              <span>${esc(usedTxt)}</span>
-              <span>${esc(limitTxt)}</span>
-            </div>
-          </div>
+          <div class="cfg-usage">${usageMarkup}</div>
         </div>
       </div>
       <div class="cfg-actions">
@@ -1302,8 +1305,12 @@ function renderAll(){
   const activeCount = (d.links||[]).filter(l=>l.active).length;
   document.getElementById("statActive").textContent = activeCount;
   document.getElementById("statActiveSub").textContent = (d.links||[]).length + " total";
-  const total = (d.links||[]).reduce((s,l)=>s+(l.used_bytes||0),0);
-  const totalLimit = (d.links||[]).reduce((s,l)=>s+(l.limit_bytes||0),0);
+  const total = d.shared_user
+    ? Number(d.used_bytes||0)
+    : (d.links||[]).reduce((s,l)=>s+(l.used_bytes||0),0);
+  const totalLimit = d.shared_user
+    ? Number(d.limit_bytes||0)
+    : (d.links||[]).reduce((s,l)=>s+(l.limit_bytes||0),0);
   const pct = totalLimit>0 ? Math.min(100, (total/totalLimit)*100) : (total>0 ? 25 : 0);
   document.getElementById("usageFill").style.width = pct+"%";
   document.getElementById("usageUsed").textContent = fmtBytes(total);
@@ -1329,11 +1336,9 @@ function renderAll(){
           <div class="cfg-info">
             <div class="cfg-label">${esc(l.label)}</div>
             <div class="cfg-usage">
-              <div class="usage-track"><div class="usage-fill" style="width:${l.limit_bytes===0?0:Math.min(100,(l.used_bytes/l.limit_bytes)*100)}%"></div></div>
-              <div class="cfg-usage-labels">
-                <span>${fmtBytes(l.used_bytes)}</span>
-                <span>${l.limit_bytes===0?t("unlimited"):fmtBytes(l.limit_bytes)}</span>
-              </div>
+              ${d.shared_user
+                ? '<div class="cfg-usage-labels"><span>'+fmtBytes(l.used_bytes)+'</span><span>'+t("profile_traffic")+'</span></div>'
+                : '<div class="usage-track"><div class="usage-fill" style="width:'+(l.limit_bytes===0?0:Math.min(100,(l.used_bytes/l.limit_bytes)*100))+'%"></div></div><div class="cfg-usage-labels"><span>'+fmtBytes(l.used_bytes)+'</span><span>'+(l.limit_bytes===0?t("unlimited"):fmtBytes(l.limit_bytes))+'</span></div>'}
             </div>
           </div>
         </div>
@@ -1431,9 +1436,12 @@ PUBLIC_PAGE_HTML_TEMPLATE = PUBLIC_PAGE_HTML_TEMPLATE.replace("__LOGO_B64__", LO
 PUBLIC_PAGE_HTML_TEMPLATE = inject_gaming_skin(PUBLIC_PAGE_HTML_TEMPLATE, "public")
 
 
-def get_public_page_html(uuid_key: str) -> str:
-    """Public subscription page — modern app-like UI with a clean theme system."""
-    return PUBLIC_PAGE_HTML_TEMPLATE.replace("__UUID_KEY__", uuid_key)
+def get_public_page_html(uuid_key: str, subscription_path: str = "sub-group") -> str:
+    """Public subscription page — shared by legacy groups and new logical Users."""
+    safe_path = "sub" if subscription_path == "sub" else "sub-group"
+    return (PUBLIC_PAGE_HTML_TEMPLATE
+            .replace("__UUID_KEY__", uuid_key)
+            .replace("__SUB_PATH__", safe_path))
 
 
 # ═══════════════════════════════════════════════════════════════════════
