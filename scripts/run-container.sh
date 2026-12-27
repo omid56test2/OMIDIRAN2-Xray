@@ -29,8 +29,8 @@ PUBLIC_HOST="${PUBLIC_HOST,,}"
 
 PUBLIC_PORT="${PORT:-8000}"
 APP_PORT="${WEBPROXY_APP_PORT:-8100}"
-RELAY_PORT="${WEBPROXY_RELAY_PORT:-18080}"
-ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-18081}"
+RELAY_PORT="${WEBPROXY_RELAY_PORT:-8080}"
+ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-8081}"
 BACKEND_PORT="${WEBPROXY_BACKEND_PORT:-2398}"
 STATS_PORT="${WEBPROXY_STATS_PORT:-8888}"
 MAX_PROFILES="${WEBPROXY_MAX_PROFILES:-32}"
@@ -65,6 +65,12 @@ done
 umask 077
 mkdir -p "$WEBPROXY_DIR" /run/nginx
 chmod 700 "$WEBPROXY_DIR"
+
+SUPERVISOR_PID_FILE="$WEBPROXY_DIR/supervisor.pid"
+RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"
+RELOAD_STATUS_FILE="$WEBPROXY_DIR/reload.status"
+printf '%s\\n' "$" > "$SUPERVISOR_PID_FILE"
+chmod 600 "$SUPERVISOR_PID_FILE"
 
 # Create a bootstrap profile on the first run. Later panel releases will
 # replace this file with one profile per assigned User while preserving the
@@ -272,30 +278,103 @@ for _ in $(seq 1 60); do
 done
 (( app_ready == 1 )) || fail "the panel application did not become healthy."
 
-MT_ARGS=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
-for secret in "${PROFILE_SECRETS[@]}"; do MT_ARGS+=(-S "$secret"); done
-MT_ARGS+=(--aes-pwd "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE" -M 1 -C 4096)
-if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then
-  MT_ARGS+=(--nat-info "$WEBPROXY_NAT_INFO")
-fi
-"${MT_ARGS[@]}" >/dev/null 2>&1 &
-MTPROXY_PID=$!
-sleep 2
-kill -0 "$MTPROXY_PID" 2>/dev/null || fail "the official MTProxy backend exited during startup."
+load_profile_secrets() {
+  mapfile -t PROFILE_SECRETS < <(python3 - "$PROFILE_FILE" <<'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    for profile in json.load(handle)["profiles"]:
+        print(profile["secret"])
+PY
+  )
+  ((${#PROFILE_SECRETS[@]} > 0)) || return 1
+}
 
-/usr/local/bin/tproxy-server -config "$CONFIG_FILE" -profiles-file "$PROFILE_FILE" &
-RELAY_PID=$!
-
-relay_ready=0
-for _ in $(seq 1 30); do
-  if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz" >/dev/null; then
-    relay_ready=1
-    break
-  fi
-  kill -0 "$RELAY_PID" 2>/dev/null || fail "the Telegram WEB relay exited during startup."
+start_mtproxy() {
+  load_profile_secrets || return 1
+  local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
+  for secret in "$@PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
+  args+=(--aes-pwd "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE" -M 1 -C 4096)
+  if [[ -n "$@WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
+  "${args[@]}" >/dev/null 2>&1 &
+  MTPROXY_PID=$!
   sleep 1
-done
-(( relay_ready == 1 )) || fail "the Telegram WEB relay did not become ready."
+  kill -0 "$MTPROXY_PID" 2>/dev/null
+}
+
+start_relay() {
+  /usr/local/bin/tproxy-server -config "$CONFIG_FILE" -profiles-file "$PROFILE_FILE" &
+  RELAY_PID=$!
+  local ready=0
+  for _ in $(seq 1 30); do
+    if curl --silent --fail "http://127.0.0.1:$ADMIN_PORT/readyz" >/dev/null; then
+      ready=1
+      break
+    fi
+    kill -0 "$RELAY_PID" 2>/dev/null || return 1
+    sleep 1
+  done
+  (( ready == 1 ))
+}
+
+stop_child() {
+  local pid="$1"
+  [[ -n "$pid" ]] || return 0
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+
+publish_reload_status() {
+  local request_id="$1" result="$2"
+  local tmp="$RELOAD_STATUS_FILE.tmp"
+  printf '%s %s\n' "$request_id" "$result" > "$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$RELOAD_STATUS_FILE"
+}
+
+reload_webproxy_services() {
+  local request_id="$1"
+  stop_child "$RELAY_PID"
+  stop_child "$MTPROXY_PID"
+  RELAY_PID=""
+  MTPROXY_PID=""
+  if ! start_mtproxy; then
+    publish_reload_status "$request_id" "error-mtproxy"
+    return 1
+  fi
+  if ! start_relay; then
+    stop_child "$MTPROXY_PID"
+    MTPROXY_PID=""
+    publish_reload_status "$request_id" "error-relay"
+    return 1
+  fi
+  publish_reload_status "$request_id" "ok"
+  return 0
+}
+
+APP_PID=""
+MTPROXY_PID=""
+RELAY_PID=""
+NGINX_PID=""
+cleanup() {
+  for pid in "$NGINX_PID" "$RELAY_PID" "$MTPROXY_PID" "$APP_PID"; do
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  for pid in "$NGINX_PID" "$RELAY_PID" "$MTPROXY_PID" "$APP_PID"; do
+    if [[ -n "$pid" ]]; then wait "$pid" 2>/dev/null || true; fi
+  done
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+reload_requested=0
+handle_reload() { reload_requested=1; }
+trap handle_reload USR1
+
+if ! start_mtproxy; then fail "the official MTProxy backend exited during startup."; fi
+if ! start_relay; then fail "the Telegram WEB relay did not become ready."; fi
 
 rm -f /etc/nginx/sites-enabled/default
 cat > /etc/nginx/conf.d/default.conf <<EOF
@@ -337,6 +416,23 @@ printf 'Telegram WEB relay is ready on the private relay listener; public gatewa
 
 nginx -g 'daemon off;' &
 NGINX_PID=$!
-wait -n "$APP_PID" "$MTPROXY_PID" "$RELAY_PID" "$NGINX_PID"
-exit_code=$?
-exit "$exit_code"
+
+# Only the relay and MTProxy backend are restarted when profiles are changed.
+while true; do
+  if (( reload_requested )); then
+    reload_requested=0
+    request_id="$(cat "$RELOAD_REQUEST_FILE" 2>/dev/null || true)"
+    if [[ -n "$request_id" ]]; then
+      reload_webproxy_services "$request_id" || true
+    fi
+  fi
+
+  for child_pid in "$APP_PID" "$MTPROXY_PID" "$RELAY_PID" "$NGINX_PID"; do
+    if [[ -n "$child_pid" ]] && ! kill -0 "$child_pid" 2>/dev/null; then
+      child_status=1
+      wait "$child_pid" 2>/dev/null || child_status=$?
+      exit "$child_status"
+    fi
+  done
+  sleep 0.25
+done
