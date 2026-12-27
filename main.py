@@ -668,6 +668,12 @@ async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
                     "carrier_mode": os.environ.get("WEBPROXY_CARRIER_MODE", "websocket"),
                 })
 
+        max_profiles = int(os.environ.get("WEBPROXY_MAX_PROFILES", "32") or 32)
+        if max_profiles < 1 or len(profiles) > max_profiles:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Telegram Web Proxy capacity reached ({max_profiles} profiles including the internal bootstrap profile).",
+            )
         names = [str(item.get("name") or "") for item in profiles]
         secrets_list = [str(item.get("secret") or "") for item in profiles]
         if len(set(names)) != len(names) or len(set(secrets_list)) != len(secrets_list):
