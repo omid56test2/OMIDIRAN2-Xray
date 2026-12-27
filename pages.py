@@ -125,9 +125,9 @@ Object.assign(OMID_EN_TO_FA,{
   "No users assigned":"هنوز کاربری تخصیص نیافته",
   "System Inbound · Cannot be deleted":"اینباند سیستمی · حذف‌کردنی نیست",
   "Not configured":"پیکربندی نشده",
-  "Relay setup required":"راه‌اندازی رله لازم است",
-  "Configure relay":"پیکربندی رله",
-  "Set WEBPROXY_ENABLED=1 and WEBPROXY_PUBLIC_HOSTNAME to the public panel hostname, then restart the container.":"متغیرهای WEBPROXY_ENABLED=1 و WEBPROXY_PUBLIC_HOSTNAME را با دامنه عمومی پنل تنظیم کنید و کانتینر را دوباره راه‌اندازی کنید.",
+  "Waiting for public domain":"در انتظار تشخیص دامنه عمومی",
+  "Auto-detecting domain":"تشخیص خودکار دامنه",
+  "Public hostname is detected automatically from the hosting platform. Deploy on a supported HTTPS host with WebSocket support.":"دامنه عمومی به‌صورت خودکار از پلتفرم میزبانی تشخیص داده می‌شود. برنامه را روی میزبان HTTPS دارای پشتیبانی WebSocket اجرا کنید.",
   "Offline":"آفلاین",
   "Enable":"فعال‌سازی",
   "Disable":"غیرفعال‌سازی",
@@ -1968,9 +1968,9 @@ async function loadInbounds(){
         const statusTone=inb.active?'active':(!inb.enabled?'disabled':'offline');
         const canEnable=!!(inb.configured&&inb.ready);
         const toggleDisabled=!inb.configured||(!inb.enabled&&!canEnable);
-        const actionLabel=!inb.configured?'Configure relay':(inb.enabled?'Disable':'Enable');
-        const actionIcon=!inb.configured?'ti-settings':(inb.enabled?'ti-player-pause':'ti-player-play');
-        const setupHint=!inb.configured?'<div class="webproxy-config-hint"><b>Relay setup required</b><span>Set WEBPROXY_ENABLED=1 and WEBPROXY_PUBLIC_HOSTNAME to the public panel hostname, then restart the container.</span></div>':'';
+        const actionLabel=!inb.configured?'Auto-detecting domain':(inb.enabled?'Disable':'Enable');
+        const actionIcon=!inb.configured?'ti-loader':(inb.enabled?'ti-player-pause':'ti-player-play');
+        const setupHint=!inb.configured?'<div class="webproxy-config-hint"><b>Waiting for public domain</b><span>Public hostname is detected automatically from the hosting platform. Deploy on a supported HTTPS host with WebSocket support.</span></div>':'';
         const bridge=inb.bridge_url||'';
         return '<article class="inbound-info-card inbound-info-card-webproxy">'+
           '<div class="inbound-info-head"><div class="inbound-info-identity">'+
