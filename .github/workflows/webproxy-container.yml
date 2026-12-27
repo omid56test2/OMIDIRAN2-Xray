@@ -8,7 +8,9 @@ on:
       - Dockerfile
       - scripts/run-container.sh
       - scripts/detect-public-host.py
+      - scripts/detect-mtproxy-nat.sh
       - scripts/resolve-webproxy-ports.sh
+      - public_host.py
       - webproxy/**
       - tests/**
       - main.py
@@ -98,6 +100,14 @@ jobs:
             echo "Panel did not report healthy Xray through the default entrypoint."
             exit 1
           fi
+
+          # Panel health alone is not enough: verify the official relay and
+          # MTProxy statistics listener are independently reachable as well.
+          docker exec omid-webproxy-default-smoke \
+            curl --fail --silent --show-error http://127.0.0.1:8081/readyz >/dev/null
+          docker exec omid-webproxy-default-smoke \
+            curl --fail --silent --show-error http://127.0.0.1:8888/stats >/dev/null
+          echo "Panel, Telegram WEB relay, and MTProxy startup checks passed."
 
       - name: Publish tested image to GitHub Container Registry
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/local-preview/user-manager'
