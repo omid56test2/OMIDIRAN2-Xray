@@ -7,10 +7,10 @@ Base: `xray-migration`
 
 - Persistent `inbounds` state and deterministic migration are implemented. Existing user UUIDs, Trojan passwords, subscription tokens, quotas, expiry dates and traffic counters are preserved.
 - The panel has separate Inbounds and Users sections and authenticated `/api/inbounds` and `/api/users` APIs. New Inbounds are restricted to four protocol choices: VLESS, VMess, Trojan and Shadowsocks, all over WebSocket. Existing XHTTP records remain readable for backwards compatibility but are no longer selectable for new Inbounds. Legacy `/api/links` and public subscription paths remain available.
-- For VLESS/VMess/Trojan WebSocket profiles, Xray Core dynamically creates private loopback listeners and reconciles each user's access using HandlerService. Shadowsocks uses classic AEAD (`aes-256-gcm`) with per-user credentials and is being validated separately; do not enable it for production until its client-to-echo smoke test passes.
+- For VLESS/VMess/Trojan/Shadowsocks WebSocket profiles, Xray Core dynamically creates private loopback listeners and reconciles each user's access using HandlerService. CI has passed the real client-to-TCP-echo smoke test for all four protocols. Shadowsocks uses classic AEAD (`aes-256-gcm`) with per-user credentials; see `docs/CLIENT_COMPATIBILITY.md` for SIP002 client-import limits.
 - Shadowsocks users receive SIP002 links with explicit `v2ray-plugin` options (`mode=websocket`, public `host`, `/ws/shadowsocks/{user-id}` `path`, `tls`, and `mux=0`) so compatible clients such as v2rayN can import the transport settings. The panel exposes that exact WebSocket route and keeps `/shadowsocks/{user-id}` as a legacy alias. New listeners do not move existing listener ports.
 - All public profiles still use the current Altare HTTPS/443 ingress. The port shown in an Inbound profile is the shared public edge port, not the private Xray listener port.
-- Legacy XHTTP remains on the existing Python adapter. HTTPUpgrade and Telegram WEB are not enabled or advertised as supported.
+- Legacy XHTTP records remain readable through the existing Python adapter for backward compatibility. New inbound creation is WebSocket-only: HTTPUpgrade is explicitly out of scope. Telegram WEB is a separate, unimplemented future feature.
 - This is still a draft feature branch. Nothing has been merged to `xray-migration`, no release image has been published from this branch, and no Altare service or `/data` volume has been changed.
 ## Product goals
 
@@ -24,8 +24,8 @@ Base: `xray-migration`
 - Existing persistent state is `/data/gateway_state.json`, with `links` and `subs`.
 - Existing records in `LINKS` already hold user-like fields: UUID, label, active state, quota, expiry, IP limit, speed limit, traffic counters, protocol and link material.
 - Existing user records are consumed by subscriptions, groups, public pages, the Telegram bot, relay handlers and usage accounting. They must not be renamed or discarded in a breaking migration.
-- The current UI offers nine combinations: VLESS/VMess/Trojan over WebSocket, XHTTP packet-up and XHTTP stream-up.
-- The feature branch now provisions one private loopback Xray WebSocket inbound per enabled VLESS/VMess/Trojan profile. VLESS, VMess and Trojan WebSocket clients are bridged to the assigned native Xray listener. XHTTP packet-up/stream-up remain on the existing Python adapter.
+- The current UI offers exactly four new Inbound choices: VLESS, VMess, Trojan and Shadowsocks, all over WebSocket. Previously stored XHTTP records are retained only for backward compatibility.
+- The feature branch provisions one private loopback Xray WebSocket inbound per enabled VLESS, VMess, Trojan or Shadowsocks profile. The four protocols are bridged to their assigned native Xray listeners. Legacy XHTTP records remain on the existing Python adapter and are not offered for new profiles.
 - The current `/proxy/{target_url:path}` route is a generic HTTP forwarder, not Telegram WEB proxy. It must not be exposed as a public unrestricted proxy.
 - Docker still exposes only the management web app port (8000). Xray API and per-profile WS listeners bind to loopback; the old VLESS WS listener retains `127.0.0.1:10001/vless` for compatibility. The Altare public ingress remains the shared HTTPS/443 edge.
 
@@ -39,13 +39,7 @@ Base: `xray-migration`
 
 ## Inbound editor
 
-The Inbound editor should offer the currently implemented protocol/transport families and add HTTPUpgrade only after the public ingress/runtime can actually carry it. Store transport and security as separate fields. Validate protocol/transport/security combinations before writing state or generating share links.
-
-For HTTPUpgrade, Xray documents one transport method with `path`, `host`, `headers` and inbound-only `acceptProxyProtocol`. The security layer is separate: `none` and `tls` are compatible; `reality` is not supported with HTTPUpgrade. Therefore the UI must not present REALITY as a valid HTTPUpgrade option. See:
-- https://xtls.github.io/en/config/transports/httpupgrade.html
-- https://xtls.github.io/en/config/transport.html
-
-The current Altare ingress terminates public HTTPS and forwards to the web app. Before enabling HTTPUpgrade, verify whether Altare can pass the required HTTP/1.1 Upgrade to a dedicated backend listener or whether a different listener/reverse-proxy arrangement is required. A UI-only HTTPUpgrade option is not acceptable.
+New Inbound creation is intentionally WebSocket-only. The four supported choices are VLESS-WS, VMess-WS, Trojan-WS and Shadowsocks-WS. HTTPUpgrade is not planned or wanted for this project. Keep the existing transport/security validation and preserve old XHTTP records only as a backward-compatibility path; do not add new XHTTP or HTTPUpgrade choices to the Inbound editor.
 
 ## Users screen
 
@@ -76,8 +70,8 @@ Before enabling it in the panel, verify hosting constraints: public TLS hostname
 
 1. **State/API compatibility:** inbound data model, deterministic migration for existing links, authenticated inbound CRUD, user API facade, unit tests. Verify the old state can load and save without changing any existing user/link data.
 2. **Panel UI:** Inbounds list/create/details and separate Users list/create/edit/actions. Reuse current skin. Verify RTL/LTR, dark/light and mobile layouts.
-3. **Runtime integration:** VLESS/VMess/Trojan WebSocket multi-inbound routing and HandlerService user reconciliation are implemented in this branch. CI exercises VLESS and dynamic VMess/Trojan traffic through real Xray clients; quota/expiry/IP-limit/speed-limit/reconnect regression coverage remains a release gate.
-4. **HTTPUpgrade:** not yet implemented. Enable only after the actual Altare ingress can pass the required HTTP/1.1 Upgrade bytes to a dedicated backend listener. A standard FastAPI WebSocket endpoint is not a substitute for a raw HTTPUpgrade stream.
+3. **Runtime integration:** VLESS/VMess/Trojan/Shadowsocks WebSocket multi-inbound routing and HandlerService user reconciliation are implemented in this branch. CI exercises all four protocols through real Xray clients to TCP echo. Quota/expiry/IP-limit/speed-limit/reconnect regression coverage and manual client imports remain release gates.
+4. **Transport scope:** WebSocket only. HTTPUpgrade is explicitly out of scope and must not be added to the Inbound editor or future implementation checklist. Legacy XHTTP data stays readable only for backward compatibility.
 5. **Telegram WEB:** not yet implemented. It needs a same-origin HTTPS/WebSocket bridge, bounded multiplexed sessions, and a private stock MTProxy backend. The upstream `telegramdesktop/tproxy-server` repository had no declared license in the reviewed GitHub metadata; do not vendor its source until licensing and hosting requirements are reviewed.
 6. **Release:** full CI, Docker build and staging smoke tests. Production Altare app and its `/data` volume are not changed by this feature branch.
 
