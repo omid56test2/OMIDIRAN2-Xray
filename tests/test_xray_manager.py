@@ -40,7 +40,7 @@ class XrayManagerTests(unittest.TestCase):
         self.manager = XrayManager()
 
     def test_all_supported_websocket_families_are_eligible(self):
-        for protocol in ("vless-ws", "vmess-ws", "trojan-ws"):
+        for protocol in ("vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws"):
             with self.subTest(protocol=protocol):
                 self.assertTrue(self.manager._eligible("id-1", user("id-1", protocol)))
 
@@ -94,6 +94,7 @@ class XrayManagerTests(unittest.TestCase):
             ),
             "vmess-main": inbound("vmess-main", "vmess-ws"),
             "trojan-main": inbound("trojan-main", "trojan-ws"),
+            "shadowsocks-main": inbound("shadowsocks-main", "shadowsocks-ws"),
             "xhttp-not-native": inbound(
                 "xhttp-not-native", "vless-xhttp-packet-up",
                 runtime_mode="existing-relay"
@@ -108,13 +109,17 @@ class XrayManagerTests(unittest.TestCase):
             "44444444-4444-4444-8444-444444444444": user(
                 "4", "vless-xhttp-packet-up", "xhttp-not-native"
             ),
+            "55555555-5555-4555-8555-555555555555": user(
+                "5", "shadowsocks-ws", "shadowsocks-main",
+                ss_password="ss-user-secret", ss_method="aes-256-gcm"
+            ),
         }
 
         config = self.manager._base_config(links, inbound_records)
         by_tag = {item["tag"]: item for item in config["inbounds"]}
 
-        self.assertEqual(len(by_tag), 3)
-        self.assertEqual({item["protocol"] for item in by_tag.values()}, {"vless", "vmess", "trojan"})
+        self.assertEqual(len(by_tag), 4)
+        self.assertEqual({item["protocol"] for item in by_tag.values()}, {"vless", "vmess", "trojan", "shadowsocks"})
         self.assertTrue(all(item["listen"] == "127.0.0.1" for item in by_tag.values()))
         self.assertEqual(len({item["port"] for item in by_tag.values()}), 3)
         self.assertEqual(len({item["streamSettings"]["wsSettings"]["path"] for item in by_tag.values()}), 3)
@@ -126,6 +131,12 @@ class XrayManagerTests(unittest.TestCase):
         vless_users = item_for("legacy-vless")["settings"]["users"]
         vmess_users = item_for("vmess-main")["settings"]["users"]
         trojan_users = item_for("trojan-main")["settings"]["users"]
+        shadowsocks_inbound = item_for("shadowsocks-main")
+        shadowsocks_users = shadowsocks_inbound["settings"]["users"]
+        self.assertEqual(shadowsocks_inbound["settings"]["method"], "aes-256-gcm")
+        self.assertTrue(shadowsocks_inbound["settings"]["password"])
+        self.assertEqual(shadowsocks_users[0]["password"], "ss-user-secret")
+        self.assertEqual(shadowsocks_users[0]["method"], "aes-256-gcm")
         self.assertEqual(vless_users[0]["id"], "11111111-1111-4111-8111-111111111111")
         self.assertEqual(vmess_users[0]["id"], "22222222-2222-4222-8222-222222222222")
         self.assertEqual(trojan_users[0]["password"], "trojan-secret")
