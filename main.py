@@ -945,20 +945,21 @@ def generate_shadowsocks_link(
     port: int = DEFAULT_PORT,
     uid: str = "",
 ) -> str:
-    """Generate SIP002 Shadowsocks URI using v2ray-plugin WebSocket transport.
+    """Generate a client-importable SIP002 Shadowsocks URI for v2ray-plugin.
 
-    The client-side plugin terminates TLS and connects to the panel's
-    authenticated WebSocket bridge; Xray handles the Shadowsocks payload.
+    Keep the plugin options explicit so v2rayN and compatible clients import
+    the WebSocket host, path, TLS and disabled-mux settings from the URI.
+    The public WebSocket path is also registered by the panel below.
     """
     method = "aes-256-gcm"
     port_val = int(port or DEFAULT_PORT)
     if not (MIN_PORT <= port_val <= MAX_PORT):
         port_val = DEFAULT_PORT
     userinfo = base64.b64encode(f"{method}:{password}".encode("utf-8")).decode("ascii").rstrip("=")
-    path = f"/shadowsocks/{uid}" if uid else "/shadowsocks"
-    plugin = f"v2ray-plugin;tls;mode=websocket;host={host};path={path}"
+    path = f"/ws/shadowsocks/{uid}" if uid else "/ws/shadowsocks"
+    plugin = f"v2ray-plugin;mode=websocket;host={host};path={path};tls;mux=0"
     return (
-        f"ss://{userinfo}@{host}:{port_val}/"
+        f"ss://{userinfo}@{host}:{port_val}"
         f"?plugin={quote(plugin, safe='')}#{quote(remark)}"
     )
 
@@ -2472,6 +2473,9 @@ def _register_ws_route():
 
     app.add_api_websocket_route("/vmess/{uuid}", vmess_websocket)
     app.add_api_websocket_route("/trojan/{uuid}", trojan_websocket)
+    # New SIP002 links use the same public WebSocket path encoded in the
+    # v2ray-plugin options. Keep the older path as a backwards-compatible alias.
+    app.add_api_websocket_route("/ws/shadowsocks/{uuid}", shadowsocks_websocket)
     app.add_api_websocket_route("/shadowsocks/{uuid}", shadowsocks_websocket)
 
 _register_ws_route()
