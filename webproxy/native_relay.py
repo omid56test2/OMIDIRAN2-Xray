@@ -355,6 +355,7 @@ class RelaySession:
         self.last_activity = self.created_at
         self.expires_at = self.created_at + SESSION_TTL_SECONDS
         self.closed = False
+        self.closed_event = asyncio.Event()
         self.streams: dict[int, StreamState] = {}
         self.closed_ids: deque[int] = deque(maxlen=MAX_CLOSED_STREAM_IDS)
         self._closed_id_set: set[int] = set()
@@ -630,6 +631,7 @@ class RelaySession:
         if self.closed:
             return
         self.closed = True
+        self.closed_event.set()
         for stream_id in list(self.streams):
             await self._close_stream(stream_id, notify=False)
         self._send = None
