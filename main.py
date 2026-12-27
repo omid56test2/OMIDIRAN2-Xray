@@ -599,7 +599,7 @@ def normalize_protocol(value: str | None) -> str:
 
 def split_protocol(protocol: str | None) -> tuple[str, str]:
     p = normalize_protocol(protocol)
-    for family in ("vless", "vmess", "trojan"):
+    for family in ("vless", "vmess", "trojan", "shadowsocks"):
         if p == f"{family}-ws":
             return family, "ws"
         prefix = f"{family}-xhttp-"
@@ -609,7 +609,7 @@ def split_protocol(protocol: str | None) -> tuple[str, str]:
 
 def protocol_label(protocol: str | None) -> str:
     family, transport = split_protocol(protocol)
-    fam = {"vless":"VLESS", "vmess":"VMess", "trojan":"Trojan"}.get(family, family.upper())
+    fam = {"vless":"VLESS", "vmess":"VMess", "trojan":"Trojan", "shadowsocks":"Shadowsocks"}.get(family, family.upper())
     tr = "WebSocket" if transport == "ws" else f"XHTTP · {transport}"
     return f"{fam} · {tr}"
 
@@ -626,6 +626,7 @@ DEFAULT_ALPN_BY_PROTOCOL = {
     "vmess-xhttp-packet-up": "h2,http/1.1",
     "vmess-xhttp-stream-up": "h2,http/1.1",
     "trojan-ws": "http/1.1",
+    "shadowsocks-ws": "http/1.1",
     "trojan-xhttp-packet-up": "h2,http/1.1",
     "trojan-xhttp-stream-up": "h2,http/1.1",
 }
@@ -937,6 +938,31 @@ def generate_trojan_link(
     return f"trojan://{quote(password)}@{host}:{port_val}?{query}#{quote(remark)}"
 
 
+def generate_shadowsocks_link(
+    password: str,
+    host: str,
+    remark: str = "Gateway",
+    port: int = DEFAULT_PORT,
+    uid: str = "",
+) -> str:
+    """Generate SIP002 Shadowsocks URI using v2ray-plugin WebSocket transport.
+
+    The client-side plugin terminates TLS and connects to the panel's
+    authenticated WebSocket bridge; Xray handles the Shadowsocks payload.
+    """
+    method = "aes-256-gcm"
+    port_val = int(port or DEFAULT_PORT)
+    if not (MIN_PORT <= port_val <= MAX_PORT):
+        port_val = DEFAULT_PORT
+    userinfo = base64.b64encode(f"{method}:{password}".encode("utf-8")).decode("ascii").rstrip("=")
+    path = f"/shadowsocks/{uid}" if uid else "/shadowsocks"
+    plugin = f"v2ray-plugin;tls;mode=websocket;host={host};path={path}"
+    return (
+        f"ss://{userinfo}@{host}:{port_val}/"
+        f"?plugin={quote(plugin, safe='')}#{quote(remark)}"
+    )
+
+
 def generate_vmess_link(
     uuid: str,
     host: str,
@@ -1029,6 +1055,15 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
     proto = normalize_protocol(link.get("protocol", DEFAULT_PROTOCOL))
     family, _transport = split_protocol(proto)
     remark = build_vless_remark(link)
+
+    if family == "shadowsocks":
+        return generate_shadowsocks_link(
+            password=(link.get("ss_password") or "").strip(),
+            host=host,
+            remark=remark,
+            port=link.get("port") or DEFAULT_PORT,
+            uid=uid,
+        )
 
     if family == "vmess":
         return generate_vmess_link(
@@ -1784,7 +1819,9 @@ async def make_link(
             else:
                 inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
         uid = generate_uuid()
-        trojan_password = generate_trojan_password() if split_protocol(protocol)[0] == "trojan" else ""
+        protocol_family = split_protocol(protocol)[0]
+        trojan_password = generate_trojan_password() if protocol_family == "trojan" else ""
+        ss_password = generate_trojan_password() if protocol_family == "shadowsocks" else ""
         async with LINKS_LOCK:
             LINKS[uid] = {
             "label": (label or "New Link").strip()[:60] or "New Link",
@@ -1801,6 +1838,8 @@ async def make_link(
             "inbound_id": inbound_id,
             "protocol": protocol,
             "password": trojan_password,
+            "ss_password": ss_password,
+            "ss_method": "aes-256-gcm" if ss_password else "",
             "fingerprint": fingerprint,
             "alpn": (alpn or "").strip()[:100],
             "port": port,
@@ -2408,6 +2447,14 @@ def _register_ws_route():
             return
         await websocket_tunnel_vmess(websocket, uuid)
 
+    async def shadowsocks_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "shadowsocks")
+            return
+        await websocket.close(code=1011, reason="Shadowsocks Xray runtime unavailable")
+
     async def trojan_websocket(websocket: WebSocket, uuid: str):
         manager = XRAY_MANAGER
         if manager is not None and manager.running:
@@ -2425,6 +2472,7 @@ def _register_ws_route():
 
     app.add_api_websocket_route("/vmess/{uuid}", vmess_websocket)
     app.add_api_websocket_route("/trojan/{uuid}", trojan_websocket)
+    app.add_api_websocket_route("/shadowsocks/{uuid}", shadowsocks_websocket)
 
 _register_ws_route()
 
