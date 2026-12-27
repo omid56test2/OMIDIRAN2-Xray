@@ -1,6 +1,6 @@
 import base64
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import main
 
@@ -25,7 +25,7 @@ class ShadowsocksShareLinkTests(unittest.TestCase):
         self.assertEqual(parsed.hostname, host)
         self.assertEqual(parsed.port, 443)
         self.assertEqual(parsed.path, "")
-        self.assertEqual(parsed.fragment, remark)
+        self.assertEqual(unquote(parsed.fragment), remark)
 
         encoded_credentials = parsed.username
         decoded_credentials = base64.b64decode(
