@@ -1,75 +1,166 @@
 import unittest
 from datetime import datetime, timedelta
 
+from inbound_registry import legacy_inbound_id
 from xray_manager import XrayManager
+
+
+def inbound(inbound_id, protocol, *, source="panel", runtime_mode="xray-core", enabled=True):
+    family = protocol.split("-", 1)[0]
+    return {
+        "id": inbound_id,
+        "remark": f"{family} test",
+        "protocol": protocol,
+        "family": family,
+        "transport": "ws",
+        "security": "tls",
+        "port": 443,
+        "enabled": enabled,
+        "source": source,
+        "runtime_mode": runtime_mode,
+    }
+
+
+def user(uid, protocol, inbound_id=None, **extra):
+    result = {
+        "protocol": protocol,
+        "active": True,
+        "limit_bytes": 0,
+        "used_bytes": 0,
+        "expires_at": None,
+    }
+    if inbound_id:
+        result["inbound_id"] = inbound_id
+    result.update(extra)
+    return result
 
 
 class XrayManagerTests(unittest.TestCase):
     def setUp(self):
         self.manager = XrayManager()
 
-    def test_only_active_vless_websocket_links_are_eligible(self):
-        self.assertTrue(self.manager._eligible("id-1", {
-            "protocol": "vless-ws", "active": True,
-            "limit_bytes": 0, "used_bytes": 0, "expires_at": None,
-        }))
-        self.assertFalse(self.manager._eligible("id-2", {
-            "protocol": "vless-xhttp-packet-up", "active": True,
-        }))
-        self.assertFalse(self.manager._eligible("id-3", {
-            "protocol": "vless-ws", "active": False,
-        }))
+    def test_all_supported_websocket_families_are_eligible(self):
+        for protocol in ("vless-ws", "vmess-ws", "trojan-ws"):
+            with self.subTest(protocol=protocol):
+                self.assertTrue(self.manager._eligible("id-1", user("id-1", protocol)))
 
-    def test_quota_and_expiry_are_enforced_before_user_sync(self):
-        self.assertFalse(self.manager._eligible("id-1", {
-            "protocol": "vless-ws", "active": True,
-            "limit_bytes": 100, "used_bytes": 100,
-        }))
+    def test_xhttp_profiles_remain_on_the_existing_adapter(self):
+        for protocol in (
+            "vless-xhttp-packet-up", "vless-xhttp-stream-up",
+            "vmess-xhttp-packet-up", "vmess-xhttp-stream-up",
+            "trojan-xhttp-packet-up", "trojan-xhttp-stream-up",
+        ):
+            with self.subTest(protocol=protocol):
+                self.assertFalse(self.manager._eligible("id-1", user("id-1", protocol)))
+
+    def test_disabled_expired_or_exhausted_users_are_not_eligible(self):
+        self.assertFalse(self.manager._eligible("id-1", user("id-1", "vless-ws", active=False)))
+        self.assertFalse(self.manager._eligible("id-2", user("id-2", "vmess-ws", limit_bytes=100, used_bytes=100)))
         expired = (datetime.now() - timedelta(minutes=1)).isoformat()
-        self.assertFalse(self.manager._eligible("id-2", {
-            "protocol": "vless-ws", "active": True,
-            "expires_at": expired,
-        }))
-        self.assertFalse(self.manager._eligible("id-3", {
-            "protocol": "vless-ws", "active": True,
-            "expires_at": "not-a-date",
-        }))
+        self.assertFalse(self.manager._eligible("id-3", user("id-3", "trojan-ws", expires_at=expired)))
+        self.assertFalse(self.manager._eligible("id-4", user("id-4", "vless-ws", expires_at="not-a-date")))
 
-    def test_xray_listeners_are_loopback_only(self):
-        config = self.manager._base_config({})
-        inbound = config["inbounds"][0]
+    def test_disabled_or_legacy_relay_profile_is_not_a_native_xray_inbound(self):
+        disabled = inbound("disabled", "vless-ws", enabled=False)
+        legacy_http = inbound("legacy-http", "vless-xhttp-packet-up", runtime_mode="existing-relay")
+        self.assertFalse(self.manager._is_runtime_inbound(disabled))
+        self.assertFalse(self.manager._is_runtime_inbound(legacy_http))
+
+    def test_legacy_vless_listener_keeps_original_private_port_and_path(self):
+        inbound_id = legacy_inbound_id("vless-ws", 443)
+        legacy = inbound(
+            inbound_id, "vless-ws", source="legacy-migration", runtime_mode="xray-core"
+        )
+        config = self.manager._base_config({}, {inbound_id: legacy})
+        item = config["inbounds"][0]
+
         self.assertEqual(config["api"]["listen"], "127.0.0.1:10085")
-        self.assertEqual(inbound["listen"], "127.0.0.1")
-        self.assertEqual(inbound["port"], 10001)
-        self.assertEqual(inbound["protocol"], "vless")
-        self.assertEqual(inbound["streamSettings"]["method"], "websocket")
-        self.assertEqual(inbound["streamSettings"]["wsSettings"]["path"], "/vless")
-        self.assertEqual(inbound["settings"]["decryption"], "none")
-        self.assertEqual(
-            config["routing"]["rules"][0]["inboundTag"],
-            ["omid-vless-ws"],
-        )
-        self.assertEqual(
-            config["routing"]["rules"][0]["outboundTag"],
-            "direct",
-        )
-        # Production config intentionally keeps Xray's private-IP firewall;
-        # only the CI smoke fixture adds a loopback-only allow exception.
+        self.assertEqual(item["listen"], "127.0.0.1")
+        self.assertEqual(item["port"], 10001)
+        self.assertEqual(item["tag"], "omid-vless-ws")
+        self.assertEqual(item["protocol"], "vless")
+        self.assertEqual(item["streamSettings"]["method"], "websocket")
+        self.assertEqual(item["streamSettings"]["wsSettings"]["path"], "/vless")
+        self.assertEqual(item["settings"]["decryption"], "none")
+        self.assertEqual(config["routing"]["rules"][0]["inboundTag"], ["omid-vless-ws"])
+        self.assertEqual(config["routing"]["rules"][0]["outboundTag"], "direct")
         self.assertNotIn("firewall", config["outbounds"][0].get("settings", {}))
 
-    def test_startup_config_contains_only_eligible_users(self):
-        links = {
-            "11111111-1111-4111-8111-111111111111": {
-                "protocol": "vless-ws", "active": True,
-            },
-            "22222222-2222-4222-8222-222222222222": {
-                "protocol": "vmess-ws", "active": True,
-            },
+    def test_config_builds_separate_loopback_inbounds_for_vless_vmess_trojan(self):
+        inbound_records = {
+            "legacy-vless": inbound(
+                "legacy-vless", "vless-ws",
+                source="legacy-migration", runtime_mode="xray-core"
+            ),
+            "vmess-main": inbound("vmess-main", "vmess-ws"),
+            "trojan-main": inbound("trojan-main", "trojan-ws"),
+            "xhttp-not-native": inbound(
+                "xhttp-not-native", "vless-xhttp-packet-up",
+                runtime_mode="existing-relay"
+            ),
         }
-        users = self.manager._base_config(links)["inbounds"][0]["settings"]["users"]
-        self.assertEqual(len(users), 1)
-        self.assertEqual(users[0]["id"], "11111111-1111-4111-8111-111111111111")
-        self.assertEqual(users[0]["email"], "omid-11111111-1111-4111-8111-111111111111")
+        links = {
+            "11111111-1111-4111-8111-111111111111": user("1", "vless-ws", "legacy-vless"),
+            "22222222-2222-4222-8222-222222222222": user("2", "vmess-ws", "vmess-main"),
+            "33333333-3333-4333-8333-333333333333": user(
+                "3", "trojan-ws", "trojan-main", password="trojan-secret"
+            ),
+            "44444444-4444-4444-8444-444444444444": user(
+                "4", "vless-xhttp-packet-up", "xhttp-not-native"
+            ),
+        }
+
+        config = self.manager._base_config(links, inbound_records)
+        by_tag = {item["tag"]: item for item in config["inbounds"]}
+
+        self.assertEqual(len(by_tag), 3)
+        self.assertEqual({item["protocol"] for item in by_tag.values()}, {"vless", "vmess", "trojan"})
+        self.assertTrue(all(item["listen"] == "127.0.0.1" for item in by_tag.values()))
+        self.assertEqual(len({item["port"] for item in by_tag.values()}), 3)
+        self.assertEqual(len({item["streamSettings"]["wsSettings"]["path"] for item in by_tag.values()}), 3)
+
+        def item_for(profile_id):
+            tag = self.manager._targets[profile_id]["tag"]
+            return by_tag[tag]
+
+        vless_users = item_for("legacy-vless")["settings"]["users"]
+        vmess_users = item_for("vmess-main")["settings"]["users"]
+        trojan_users = item_for("trojan-main")["settings"]["users"]
+        self.assertEqual(vless_users[0]["id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(vmess_users[0]["id"], "22222222-2222-4222-8222-222222222222")
+        self.assertEqual(trojan_users[0]["password"], "trojan-secret")
+        self.assertEqual(trojan_users[0]["email"], "omid-33333333-3333-4333-8333-333333333333")
+
+    def test_listener_allocation_does_not_move_existing_inbounds(self):
+        first = inbound("first", "vless-ws")
+        second = inbound("second", "vmess-ws")
+        self.manager._targets = self.manager._allocate_targets({"first": first})
+        original = dict(self.manager._targets["first"])
+
+        new_target = self.manager._new_target("second", second)
+        self.manager._targets["second"] = new_target
+
+        self.assertEqual(self.manager._targets["first"], original)
+        self.assertNotEqual(new_target["port"], original["port"])
+        self.assertNotEqual(new_target["path"], original["path"])
+
+    def test_default_link_without_inbound_id_maps_to_legacy_profile(self):
+        inbound_id = legacy_inbound_id("vless-ws", 443)
+        links = {
+            "11111111-1111-4111-8111-111111111111": user(
+                "11111111-1111-4111-8111-111111111111", "vless-ws"
+            )
+        }
+        config = self.manager._base_config(links)
+        self.assertEqual(len(config["inbounds"]), 1)
+        self.assertEqual(
+            config["inbounds"][0]["settings"]["users"][0]["id"],
+            "11111111-1111-4111-8111-111111111111",
+        )
+        self.assertEqual(self.manager._link_inbound_id(
+            "11111111-1111-4111-8111-111111111111",
+            links["11111111-1111-4111-8111-111111111111"],
+        ), inbound_id)
 
 
 if __name__ == "__main__":
