@@ -24,6 +24,13 @@ import httpx
 import logging
 import re
 
+from inbound_registry import (
+    create_inbound_record,
+    ensure_legacy_inbound,
+    migrate_legacy_links,
+    public_inbound,
+)
+
 # Fix __main__ vs main circular-import behavior
 import sys as _sys
 if __name__ == "__main__" and "main" not in _sys.modules:
@@ -359,6 +366,9 @@ async def load_state():
             _link["protocol"] = normalize_protocol(_link.get("protocol"))
             if _link.get("protocol", "").startswith("trojan-") and not _link.get("password"):
                 _link["password"] = generate_trojan_password()
+        # Add a stable inbound_id to legacy users without rotating any credential,
+        # subscription token, quota, expiry or traffic counter.
+        INBOUNDS.update(migrate_legacy_links(LINKS, data.get("inbounds", {})))
         SUBS.update(data.get("subs", {}))
         if "username" in data and str(data["username"]).strip():
             AUTH["username"] = str(data["username"]).strip()
@@ -392,9 +402,12 @@ async def save_state():
                 links_snapshot = {k: dict(v) for k, v in LINKS.items()}
             async with SUBS_LOCK:
                 subs_snapshot = {k: dict(v) for k, v in SUBS.items()}
+            async with INBOUNDS_LOCK:
+                inbounds_snapshot = {k: dict(v) for k, v in INBOUNDS.items()}
 
             data = {
                 "links": links_snapshot,
+                "inbounds": inbounds_snapshot,
                 "subs": subs_snapshot,
                 "username": AUTH["username"],
                 "password_hash": AUTH["password_hash"],
@@ -546,6 +559,8 @@ hourly_traffic: dict = defaultdict(int)
 http_client: httpx.AsyncClient | None = None
 LINKS: dict = {}
 LINKS_LOCK = asyncio.Lock()
+INBOUNDS: dict[str, dict] = {}
+INBOUNDS_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
@@ -1074,6 +1089,10 @@ def is_link_expired(link: dict) -> bool:
 def is_link_allowed(link: dict | None) -> bool:
     if link is None:
         return False
+    inbound_id = str(link.get("inbound_id") or "")
+    inbound = INBOUNDS.get(inbound_id) if inbound_id else None
+    if inbound is not None and not inbound.get("enabled", True):
+        return False
     if not link.get("active", True):
         return False
     if is_link_expired(link):
@@ -1189,6 +1208,10 @@ async def ensure_default_link():
                     "speed_limit_bytes": DEFAULT_SPEED_LIMIT,
                     "sub_token": "OMIDIRAN",  # Default custom subscription token
                 }
+                async with INBOUNDS_LOCK:
+                    LINKS[uid]["inbound_id"] = ensure_legacy_inbound(
+                        INBOUNDS, DEFAULT_PROTOCOL, DEFAULT_PORT
+                    )
                 created = True
         _default_link_created = True
 
@@ -1733,6 +1756,7 @@ async def make_link(
     ip_limit: int = 0,
     speed_limit_bytes: int = 0,
     sub_token: str = "",
+    inbound_id: str | None = None,
 ) -> tuple[str, dict]:
     protocol = normalize_protocol(protocol)
     fingerprint = (fingerprint or DEFAULT_FINGERPRINT).strip().lower()
@@ -1740,6 +1764,20 @@ async def make_link(
         fingerprint = DEFAULT_FINGERPRINT
     if not (MIN_PORT <= port <= MAX_PORT):
         port = DEFAULT_PORT
+    async with INBOUNDS_LOCK:
+        if inbound_id:
+            selected_inbound = INBOUNDS.get(str(inbound_id))
+            if selected_inbound is None:
+                raise ValueError("Inbound not found")
+            if not selected_inbound.get("enabled", True):
+                raise ValueError("Inbound is disabled")
+            protocol = normalize_protocol(selected_inbound.get("protocol"))
+            port = int(selected_inbound.get("port") or DEFAULT_PORT)
+            fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
+            alpn = str(selected_inbound.get("alpn") or alpn)
+            inbound_id = str(selected_inbound["id"])
+        else:
+            inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
     uid = generate_uuid()
     trojan_password = generate_trojan_password() if split_protocol(protocol)[0] == "trojan" else ""
     async with LINKS_LOCK:
@@ -1755,6 +1793,7 @@ async def make_link(
             "note": (note or "").strip()[:200],
             "is_default": False,
             "sub_id": sub_id,
+            "inbound_id": inbound_id,
             "protocol": protocol,
             "password": trojan_password,
             "fingerprint": fingerprint,
@@ -2053,6 +2092,207 @@ async def delete_link(uid: str, _=Depends(require_auth)):
     if label is None:
         raise HTTPException(status_code=404, detail="link not found")
     return {"ok": True, "deleted": uid}
+
+
+# ── Inbounds / Users API (backward-compatible facade over existing links) ────
+@app.get("/api/inbounds")
+async def list_inbounds(_=Depends(require_auth)):
+    async with INBOUNDS_LOCK:
+        inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
+    async with LINKS_LOCK:
+        user_snapshot = [dict(value) for value in LINKS.values()]
+    result = []
+    for inbound_id, inbound in inbound_snapshot.items():
+        linked = [user for user in user_snapshot if user.get("inbound_id") == inbound_id]
+        result.append(public_inbound(inbound, linked))
+    result.sort(key=lambda item: (item.get("created_at") or "", item.get("remark") or ""), reverse=True)
+    return {
+        "inbounds": result,
+        "supported_protocols": list(PROTOCOLS),
+        "httpupgrade_available": False,
+    }
+
+
+@app.post("/api/inbounds")
+async def create_inbound(request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    try:
+        inbound = create_inbound_record(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async with INBOUNDS_LOCK:
+        INBOUNDS[inbound["id"]] = inbound
+    await save_state()
+    log_activity("inbound", f'Inbound "{inbound["remark"]}" created', "ok")
+    return public_inbound(inbound)
+
+
+@app.patch("/api/inbounds/{inbound_id}")
+async def update_inbound(inbound_id: str, request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    allowed = {"remark", "enabled", "port", "fingerprint", "alpn"}
+    unknown = set(body) - allowed
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unsupported inbound fields: {', '.join(sorted(unknown))}")
+
+    async with INBOUNDS_LOCK:
+        inbound = INBOUNDS.get(inbound_id)
+        if inbound is None:
+            raise HTTPException(status_code=404, detail="inbound not found")
+        if "remark" in body:
+            remark = str(body.get("remark") or "").strip()[:60]
+            if not remark:
+                raise HTTPException(status_code=400, detail="Inbound name is required")
+            inbound["remark"] = remark
+        if "enabled" in body:
+            inbound["enabled"] = bool(body["enabled"])
+        if "port" in body:
+            try:
+                port = int(body["port"])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
+            if not 1 <= port <= 65535:
+                raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
+            inbound["port"] = port
+        if "fingerprint" in body:
+            from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
+            fingerprint = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+            inbound["fingerprint"] = fingerprint if fingerprint in FINGERPRINTS else DEFAULT_FINGERPRINT
+        if "alpn" in body:
+            inbound["alpn"] = str(body.get("alpn") or "").strip()[:100]
+        inbound["updated_at"] = datetime.now().astimezone().isoformat()
+        inbound_snapshot = dict(inbound)
+
+    # Inbound-level port/fingerprint/ALPN settings are inherited by its users.
+    if any(field in body for field in ("port", "fingerprint", "alpn")):
+        async with LINKS_LOCK:
+            for user in LINKS.values():
+                if user.get("inbound_id") != inbound_id:
+                    continue
+                for field in ("port", "fingerprint", "alpn"):
+                    if field in body:
+                        user[field] = inbound_snapshot[field]
+
+    await save_state()
+    log_activity("inbound", f'Inbound "{inbound_snapshot["remark"]}" updated', "info")
+    return {"ok": True, **public_inbound(inbound_snapshot)}
+
+
+@app.delete("/api/inbounds/{inbound_id}")
+async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
+    async with LINKS_LOCK:
+        linked_ids = [uid for uid, user in LINKS.items() if user.get("inbound_id") == inbound_id]
+    if linked_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
+        )
+    async with INBOUNDS_LOCK:
+        inbound = INBOUNDS.pop(inbound_id, None)
+    if inbound is None:
+        raise HTTPException(status_code=404, detail="inbound not found")
+    await save_state()
+    log_activity("inbound", f'Inbound "{inbound.get("remark", inbound_id)}" deleted', "warn")
+    return {"ok": True, "deleted": inbound_id}
+
+
+@app.get("/api/users")
+async def list_users(request: Request, _=Depends(require_auth)):
+    links_response = await list_links(request, _)
+    async with INBOUNDS_LOCK:
+        inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
+    users = []
+    for link in links_response.get("links", []):
+        inbound = inbound_snapshot.get(str(link.get("inbound_id") or ""))
+        users.append({
+            **link,
+            "user_id": link["uuid"],
+            "email": link.get("label") or "",
+            "inbound": dict(inbound) if inbound else None,
+        })
+    return {"users": users, "count": len(users)}
+
+
+@app.post("/api/users")
+async def create_user(request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    inbound_id = str(body.get("inbound_id") or "").strip()
+    if not inbound_id:
+        raise HTTPException(status_code=400, detail="inbound_id is required")
+
+    async with INBOUNDS_LOCK:
+        selected_inbound = INBOUNDS.get(inbound_id)
+        selected_inbound = dict(selected_inbound) if selected_inbound else None
+    if selected_inbound is None:
+        raise HTTPException(status_code=404, detail="inbound not found")
+    if not selected_inbound.get("enabled", True):
+        raise HTTPException(status_code=400, detail="inbound is disabled")
+
+    try:
+        limit_value = float(body.get("limit_value") or 0)
+        expires_days = int(body.get("expires_days") or 0)
+        ip_limit = int(body.get("ip_limit") or 0)
+        speed_value = float(body.get("speed_limit_value") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Quota, expiry, IP limit and speed must be valid numbers")
+    if min(limit_value, expires_days, ip_limit, speed_value) < 0:
+        raise HTTPException(status_code=400, detail="Limits cannot be negative")
+
+    limit_unit = str(body.get("limit_unit") or "GB").upper()
+    speed_unit = str(body.get("speed_limit_unit") or "MBIT").upper()
+    limit_bytes = parse_size_to_bytes(limit_value, limit_unit) if limit_value > 0 else 0
+    speed_limit_bytes = parse_speed_to_bytes(speed_value, speed_unit) if speed_value > 0 else 0
+    expires_at = (
+        (datetime.now() + timedelta(days=expires_days)).isoformat()
+        if expires_days > 0 else None
+    )
+
+    label = str(body.get("email") or body.get("name") or "").strip()[:60]
+    if not label:
+        label = "user-" + secrets.token_hex(4)
+
+    try:
+        uid, link = await make_link(
+            label=label,
+            limit_bytes=limit_bytes,
+            expires_at=expires_at,
+            note=str(body.get("note") or ""),
+            sub_id=str(body.get("sub_id") or "") or None,
+            protocol=selected_inbound["protocol"],
+            fingerprint=selected_inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
+            alpn=selected_inbound.get("alpn") or "",
+            port=int(selected_inbound.get("port") or DEFAULT_PORT),
+            ip_limit=ip_limit,
+            speed_limit_bytes=speed_limit_bytes,
+            inbound_id=inbound_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    host = get_host(request)
+    scheme = get_scheme(request)
+    sub_slug = (link.get("sub_token") or "").strip() or uid
+    return {
+        "user_id": uid,
+        "uuid": uid,
+        "email": label,
+        **link,
+        "expired": False,
+        "vless_link": vless_link_for_link(link, uid, host),
+        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+    }
+
+
+@app.patch("/api/users/{user_id}")
+async def update_user(user_id: str, request: Request, token=Depends(require_auth)):
+    return await update_link(user_id, request, token)
+
+
+@app.delete("/api/users/{user_id}")
+async def delete_user(user_id: str, token=Depends(require_auth)):
+    return await delete_link(user_id, token)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # VLESS / VMess / Trojan WebSocket Relay
