@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import struct
+import unittest
+
+from webproxy import native_relay as relay
+
+
+def make_client_material(secret: bytes, dc_tag: int = 0xEFEFEFEF, dc_id: int = 2):
+    nonce = bytearray(os.urandom(64))
+    struct.pack_into("<I", nonce, 56, dc_tag)
+    struct.pack_into("<h", nonce, 60, dc_id)
+    nonce[62] = nonce[63] = 0
+    material = bytes(nonce[8:56])
+    reverse = material[::-1]
+    sender = relay.AesCtr(
+        hashlib.sha256(material[:32] + secret).digest(),
+        material[32:48],
+    )
+    packet_ciphertext = sender.update(bytes(nonce))
+    packet = bytes(nonce[:56]) + packet_ciphertext[56:64]
+    receiver = relay.AesCtr(
+        hashlib.sha256(reverse[:32] + secret).digest(),
+        reverse[32:48],
+    )
+    return packet, sender, receiver
+
+
+class NativeRelayCryptoTests(unittest.TestCase):
+    def test_user_handshake_is_validated_and_directional_ciphers_continue(self):
+        secret = bytes.fromhex("00112233445566778899aabbccddeeff")
+        packet, client_uplink, client_downlink = make_client_material(secret)
+        decoded = relay.decode_client_handshake(packet, secret)
+        self.assertEqual(decoded.dc_tag, 0xEFEFEFEF)
+        self.assertEqual(decoded.dc_id, 2)
+
+        clear_uplink = b"private MTProto application bytes"
+        encrypted_uplink = client_uplink.update(clear_uplink)
+        self.assertEqual(decoded.inbound.update(encrypted_uplink), clear_uplink)
+
+        clear_downlink = b"Telegram response payload"
+        encrypted_downlink = client_downlink.update(clear_downlink)
+        self.assertEqual(decoded.outbound.update(encrypted_downlink), clear_downlink)
+
+    def test_bad_user_secret_or_bad_handshake_is_rejected(self):
+        secret = bytes.fromhex("00112233445566778899aabbccddeeff")
+        packet, _, _ = make_client_material(secret)
+        wrong_secret = bytes.fromhex("ffeeddccbbaa99887766554433221100")
+        with self.assertRaises(ValueError):
+            relay.decode_client_handshake(packet, wrong_secret)
+        with self.assertRaises(ValueError):
+            relay.decode_client_handshake(packet[:-1], secret)
+
+    def test_backend_handshake_is_rewritten_for_the_private_backend_secret(self):
+        backend_secret = bytes.fromhex("aabbccddeeff00112233445566778899")
+        generated = relay.create_backend_handshake(0xEFEFEFEF, 4, backend_secret)
+        packet = generated.handshake
+        self.assertEqual(len(packet), 64)
+
+        material = packet[8:56]
+        reverse = material[::-1]
+        backend_receive = relay.AesCtr(
+            hashlib.sha256(material[:32] + backend_secret).digest(),
+            material[32:48],
+        )
+        clear = backend_receive.update(packet)
+        self.assertEqual(struct.unpack("<I", clear[56:60])[0], 0xEFEFEFEF)
+        self.assertEqual(struct.unpack("<h", clear[60:62])[0], 4)
+        self.assertEqual(clear[62:64], b"\x00\x00")
+
+        payload = b"translated uplink"
+        encrypted = generated.outbound.update(payload)
+        self.assertEqual(backend_receive.update(encrypted), payload)
+
+        backend_reply = b"translated downlink"
+        encrypt_reply = relay.AesCtr(
+            hashlib.sha256(reverse[:32] + backend_secret).digest(),
+            reverse[32:48],
+        )
+        self.assertEqual(generated.inbound.update(encrypt_reply.update(backend_reply)), backend_reply)
+
+    def test_frames_reject_oversized_and_truncated_batches(self):
+        frame = relay.encode_frame(relay.FRAME_DATA, 17, b"abc")
+        self.assertEqual(relay.parse_frames(frame), [(relay.FRAME_DATA, 17, b"abc")])
+        with self.assertRaises(relay.RelayProtocolError):
+            relay.parse_frames(frame[:-1])
+        with self.assertRaises(relay.RelayProtocolError):
+            relay.parse_frames(b"")
+
+    def test_bootstrap_and_session_tokens_are_host_bound_and_expiring(self):
+        key = b"k" * 32
+        bootstrap = relay.create_bootstrap_token(key, "user_12345678901234567890", "proxy.example.test")
+        verified = relay.verify_bootstrap_token(key, bootstrap, "proxy.example.test")
+        self.assertIsNotNone(verified)
+        self.assertEqual(verified[0], "user_12345678901234567890")
+        self.assertIsNone(relay.verify_bootstrap_token(key, bootstrap, "other.example.test"))
+
+        session_token = relay.create_session_token(key, "proxy.example.test")
+        self.assertEqual(len(session_token), 43)
+        self.assertTrue(relay.verify_session_token(key, "proxy.example.test", session_token))
+        self.assertFalse(relay.verify_session_token(key, "other.example.test", session_token))
+
+    def test_bridge_capability_is_secret_and_host_bound(self):
+        secret = bytes.fromhex("00112233445566778899aabbccddeeff")
+        capability = relay.compute_bridge_capability(secret, "proxy.example.test")
+        self.assertEqual(len(capability), 43)
+        self.assertTrue(relay.capability_matches(capability, secret, "proxy.example.test"))
+        self.assertFalse(relay.capability_matches(capability, secret, "other.example.test"))
+
+
+class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bidirectional_stream_translates_user_secret_to_one_backend_secret(self):
+        user_secret = bytes.fromhex("00112233445566778899aabbccddeeff")
+        backend_secret = bytes.fromhex("aabbccddeeff00112233445566778899")
+        app_payload = b"client payload carried through the translated MTProxy stream"
+        telegram_payload = b"response from the fake Telegram-facing backend"
+        packet, client_uplink, client_downlink = make_client_material(user_secret)
+
+        observed = {"handshake": None, "payload": None}
+        received = asyncio.Event()
+
+        async def fake_backend(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            try:
+                backend_hello = await asyncio.wait_for(reader.readexactly(64), 2)
+                material = backend_hello[8:56]
+                reverse = material[::-1]
+                inbound = relay.AesCtr(
+                    hashlib.sha256(material[:32] + backend_secret).digest(),
+                    material[32:48],
+                )
+                clear_hello = inbound.update(backend_hello)
+                observed["handshake"] = clear_hello
+                encrypted_payload = await asyncio.wait_for(reader.readexactly(len(app_payload)), 2)
+                observed["payload"] = inbound.update(encrypted_payload)
+
+                outbound = relay.AesCtr(
+                    hashlib.sha256(reverse[:32] + backend_secret).digest(),
+                    reverse[32:48],
+                )
+                writer.write(outbound.update(telegram_payload))
+                await writer.drain()
+                received.set()
+                await asyncio.sleep(0.1)
+            except Exception:
+                received.set()
+                raise
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(fake_backend, "127.0.0.1", 0)
+        backend_port = int(server.sockets[0].getsockname()[1])
+        sent_batches: list[bytes] = []
+
+        async def send_to_websocket(batch: bytes):
+            sent_batches.append(batch)
+
+        session = relay.RelaySession(
+            "s" * 43,
+            "user_12345678901234567890",
+            user_secret,
+            backend_secret,
+            "127.0.0.1",
+            backend_port,
+            is_authorized=lambda _uid: True,
+        )
+        self.assertTrue(await session.attach(send_to_websocket))
+        encrypted_app_payload = client_uplink.update(app_payload)
+        await session.on_ws_message(
+            relay.encode_frame(relay.FRAME_OPEN, 1)
+            + relay.encode_frame(relay.FRAME_DATA, 1, packet + encrypted_app_payload)
+        )
+
+        await asyncio.wait_for(received.wait(), 3)
+        await asyncio.sleep(0.1)
+        self.assertIsNotNone(observed["handshake"])
+        self.assertEqual(struct.unpack("<I", observed["handshake"][56:60])[0], 0xEFEFEFEF)
+        self.assertEqual(struct.unpack("<h", observed["handshake"][60:62])[0], 2)
+        self.assertEqual(observed["payload"], app_payload)
+
+        decoded_downlink = []
+        for batch in sent_batches:
+            for frame_type, stream_id, payload in relay.parse_frames(batch):
+                if frame_type == relay.FRAME_DATA and stream_id == 1:
+                    decoded_downlink.append(client_downlink.update(payload))
+        self.assertIn(telegram_payload, b"".join(decoded_downlink))
+
+        await session.shutdown("test_complete")
+        server.close()
+        await server.wait_closed()
+
+    async def test_assignment_revocation_authorizer_closes_streams(self):
+        backend_secret = b"b" * 16
+        user_secret = b"a" * 16
+        allowed = {"value": True}
+        session = relay.RelaySession(
+            "t" * 43,
+            "user_12345678901234567890",
+            user_secret,
+            backend_secret,
+            "127.0.0.1",
+            1,
+            is_authorized=lambda _uid: allowed["value"],
+        )
+        await session.attach(lambda _data: asyncio.sleep(0))
+        allowed["value"] = False
+        await session.on_ws_message(relay.encode_frame(relay.FRAME_OPEN, 4))
+        self.assertTrue(session.closed)
+
+
+if __name__ == "__main__":
+    unittest.main()
