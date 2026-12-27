@@ -341,6 +341,7 @@ class RelaySession:
         backend_port: int,
         *,
         on_bytes: Optional[BytesCallback] = None,
+        is_authorized: Optional[Callable[[str], bool]] = None,
     ):
         self.token = token
         self.user_id = str(user_id)
