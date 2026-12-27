@@ -22,7 +22,21 @@ Object.assign(OMID_EN_TO_FA, {
   'hours':'ساعت',
   'errors':'خطا',
   'Error':'خطا',
-  'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود'
+  'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود',
+  'Inbounds':'اینباندها',
+  'Users':'کاربران',
+  'Add Inbound':'افزودن اینباند',
+  'Inbound name':'نام اینباند',
+  'Protocol & transport':'پروتکل و ترنسپورت',
+  'Public port':'پورت عمومی',
+  'uTLS fingerprint':'اثر انگشت uTLS',
+  'Add User':'افزودن کاربر',
+  'Email / username (optional · auto-generated if empty)':'ایمیل / نام کاربری (اختیاری · در صورت خالی بودن تصادفی ساخته می‌شود)',
+  'Select an inbound':'انتخاب اینباند',
+  'No inbounds yet':'هنوز اینباندی وجود ندارد',
+  'No users yet':'هنوز کاربری وجود ندارد',
+  'Shared relay':'مسیر رله مشترک'
+
 });
 
 const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)
