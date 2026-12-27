@@ -514,6 +514,7 @@ __DASHBOARD_CSS__
     <div class="modal-title"><i class="ti ti-edit"></i> Edit Configuration</div>
     <input type="hidden" id="el-uuid">
     <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Custom UID / Client tag</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="e.g. telegram-12345-iran5090" style="width:100%"></div>
     <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
     <div class="form-row" style="margin-bottom:13px">
       <div class="fg" style="flex:1"><label>Quota (0 = Unlimited)</label><input class="fi" id="el-val" type="number" min="0" step="0.1" style="width:100%"></div>
@@ -1871,8 +1872,8 @@ async function loadLinks(){
           <div class="user-profile-detail"><strong>Usage:</strong> ${fmtB(l.used_bytes)} / ${Number(l.limit_bytes)===0?'∞':fmtB(l.limit_bytes)}</div>
           <div class="user-profile-detail"><strong>Expiry:</strong> ${expChip(l.expires_at,l.expired)}</div>
           <div class="user-profile-actions">
-            <button class="btn btn-sm btn-g btn-icon" onclick="navigator.clipboard.writeText('${esc(l.vless_link)}').then(()=>toast('Client link copied','ok'))" title="Copy client link"><i class="ti ti-copy"></i></button>
-            <button class="btn btn-sm btn-g btn-icon" onclick="showQR('${esc(l.vless_link)}')" title="QR"><i class="ti ti-qrcode"></i></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="navigator.clipboard.writeText('${esc(l.client_link||l.vless_link)}').then(()=>toast('Client link copied','ok'))" title="Copy client link"><i class="ti ti-copy"></i></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="showQR('${esc(l.client_link||l.vless_link)}')" title="QR"><i class="ti ti-qrcode"></i></button>
             <button class="btn btn-sm btn-g btn-icon" onclick="window.open('${esc(l.sub_url)}','_blank','noopener')" title="Subscription"><i class="ti ti-rss"></i></button>
             <button class="tog ${allowed?'on':''}" onclick="toggleActive('${l.uuid}',${!l.active})" title="Enable / disable profile"></button>
             <button class="btn btn-sm btn-amber btn-icon" onclick="openEditLink('${l.uuid}')" title="Edit profile limits"><i class="ti ti-edit"></i></button>
@@ -1975,6 +1976,7 @@ function openEditLink(uuid){
   if(!l)return;
   document.getElementById('el-uuid').value=uuid;
   document.getElementById('el-label').value=l.label;
+  document.getElementById('el-custom-uid').value=l.custom_uid||'';
   document.getElementById('el-note').value=l.note||'';
   document.getElementById('el-token').value=l.sub_token||'';
   if(l.limit_bytes===0){document.getElementById('el-val').value='';document.getElementById('el-unit').value='GB';}
@@ -1996,6 +1998,7 @@ function openEditLink(uuid){
 async function saveEditLink(){
   const uuid=document.getElementById('el-uuid').value;
   const label=document.getElementById('el-label').value.trim();
+  const custom_uid=document.getElementById('el-custom-uid').value.trim();
   const note=document.getElementById('el-note').value.trim();
   const val=document.getElementById('el-val').value;
   const unit=document.getElementById('el-unit').value;
@@ -2007,7 +2010,7 @@ async function saveEditLink(){
   const speed_limit_value=Number(document.getElementById('el-speed').value)||0;
   const speed_limit_unit=document.getElementById('el-speed-unit').value;
   const sub_token=document.getElementById('el-token').value.trim();
-  const body={label,note,limit_value:val||0,limit_unit:unit,fingerprint,alpn,port,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
+  const body={label,custom_uid,note,limit_value:val||0,limit_unit:unit,fingerprint,alpn,port,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
   if(exp&&Number(exp)>0)body.expires_days=Number(exp);
   try{
     const r=await authF('/api/links/'+uuid,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
