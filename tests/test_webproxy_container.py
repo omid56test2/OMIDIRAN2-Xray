@@ -1,8 +1,10 @@
 """Static and shell-syntax checks for the opt-in Telegram WEB proxy container stack."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run-container.sh"
 DOCKERFILE = ROOT / "Dockerfile"
+HOST_DETECTOR = ROOT / "scripts" / "detect-public-host.py"
 
 
 class WebProxyContainerTests(unittest.TestCase):
@@ -31,10 +34,43 @@ class WebProxyContainerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_webproxy_is_opt_in_and_default_startup_is_unchanged(self):
-        self.assertIn("WEBPROXY_ENABLED=0", self.dockerfile)
-        self.assertIn('if ! truthy "${WEBPROXY_ENABLED:-0}"; then', self.script)
+    def test_webproxy_starts_by_default_and_can_be_explicitly_disabled(self):
+        self.assertIn("WEBPROXY_ENABLED=1", self.dockerfile)
+        self.assertIn('WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"', self.script)
+        self.assertIn('if ! truthy "$WEBPROXY_ENABLED"; then', self.script)
         self.assertIn("exec python main.py", self.script)
+        self.assertIn("python3 /app/scripts/detect-public-host.py", self.script)
+
+    def test_public_hostname_is_detected_from_altare_and_railway_metadata(self):
+        env = {"PATH": os.environ.get("PATH", "")}
+        env["ALTARE_URL"] = "https://my-app-ywze.go.altare.global"
+        result = subprocess.run(
+            [sys.executable, str(HOST_DETECTOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "my-app-ywze.go.altare.global")
+
+        env = {"PATH": os.environ.get("PATH", ""), "RAILWAY_PUBLIC_DOMAIN": "panel.example.up.railway.app"}
+        result = subprocess.run(
+            [sys.executable, str(HOST_DETECTOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "panel.example.up.railway.app")
+
+    def test_explicit_hostname_override_has_priority_and_is_normalized(self):
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "WEBPROXY_PUBLIC_HOSTNAME": "https://proxy.example.com/",
+            "ALTARE_URL": "https://default.go.altare.global",
+        }
+        result = subprocess.run(
+            [sys.executable, str(HOST_DETECTOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "proxy.example.com")
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
