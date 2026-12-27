@@ -1418,22 +1418,6 @@ function setExpiry(days,el){
   document.querySelectorAll('#exp-chips .chip').forEach(c=>c.classList.remove('active'));
   el.classList.add('active');
 }
-let __baseProtocol='vless';
-let __transportMode='ws';
-function syncProtocolSelection(){
-  const combined = `${__baseProtocol}-${__transportMode}`;
-  document.getElementById('nl-proto').value = combined;
-  document.querySelectorAll('.proto-family-cards .proto-card').forEach(c=>c.classList.toggle('active', c.dataset.family===__baseProtocol));
-  document.querySelectorAll('.proto-transport-cards .proto-card').forEach(c=>c.classList.toggle('active', c.dataset.transport===__transportMode));
-}
-function selectBaseProtocol(val){__baseProtocol=val;syncProtocolSelection();}
-function selectTransport(val){__transportMode=val;syncProtocolSelection();}
-function selectProto(val,el){
-  const p=String(val||'vless-ws');
-  __baseProtocol=p.startsWith('vmess-')?'vmess':p.startsWith('trojan-')?'trojan':'vless';
-  __transportMode=(p.endsWith('-ws')?'ws':p.includes('packet-up')?'xhttp-packet-up':'xhttp-stream-up');
-  syncProtocolSelection();
-}
 function setIpLimit(n,el){
   document.getElementById('nl-iplimit').value = n;
   document.querySelectorAll('#iplimit-chips .chip').forEach(c=>c.classList.remove('active'));
@@ -1444,12 +1428,6 @@ function setSpeedLimit(n,el){
   document.getElementById('nl-speed-unit').value = 'MBIT';
   document.querySelectorAll('#speed-chips .chip').forEach(c=>c.classList.remove('active'));
   el.classList.add('active');
-}
-function onAlpnPresetChange(){
-  const p=document.getElementById('nl-alpn-preset').value;
-  const inp=document.getElementById('nl-alpn');
-  if(p==='__custom__'){inp.style.display='block';inp.value='';inp.focus();}
-  else{inp.style.display='none';inp.value=p;}
 }
 const sb=document.getElementById('sb'),overlay=document.getElementById('overlay');
 function openSb(){sb.classList.add('open');overlay.classList.add('show')}
