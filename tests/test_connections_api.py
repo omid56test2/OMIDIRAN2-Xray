@@ -108,6 +108,34 @@ class LiveConnectionsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ip_row["bytes"], 323)
         self.assertEqual(ip_row["labels"], ["Alice"])
 
+    async def test_native_webproxy_session_keeps_user_identity_if_original_profile_was_removed(self):
+        main.INBOUNDS["builtin-telegram-webproxy"] = {
+            "id": "builtin-telegram-webproxy",
+            "remark": "Telegram Web Proxy",
+        }
+        main.connections["native-webproxy-session"] = {
+            "uuid": "deleted-primary-profile",
+            "user_id": "alice-user",
+            "ip": "203.0.113.10",
+            "transport": "telegram-webproxy",
+            "protocol": "telegram-webproxy",
+            "inbound_id": "builtin-telegram-webproxy",
+            "connected_at": datetime.now().isoformat(),
+            "bytes": 50,
+        }
+
+        response = await main.get_connections(None)
+        session = next(
+            item for item in response["sessions"]
+            if item["connection_id"] == "native-webproxy-session"
+        )
+
+        self.assertEqual(session["user_id"], "alice-user")
+        self.assertEqual(session["label"], "Alice")
+        self.assertEqual(session["protocol"], "telegram-webproxy")
+        self.assertEqual(session["profile_label"], "Telegram Web Proxy")
+        self.assertEqual(session["user_used_bytes"], 300)
+
     async def test_session_snapshot_is_detached_from_live_registry(self):
         response = await main.get_connections(None)
         session = next(s for s in response["sessions"] if s["connection_id"] == "session-a1")
