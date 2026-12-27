@@ -2231,6 +2231,12 @@ async def native_twp_create_session(request: Request):
     except Exception as exc:
         logger.exception("Could not create native Web Proxy session.")
         raise HTTPException(status_code=503, detail="Web Proxy relay is not ready") from exc
+    if session is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Telegram Web Proxy is at its concurrent session capacity. Retry shortly.",
+            headers={"Retry-After": "5"},
+        )
 
     log_activity("connection", f"Native Web Proxy session created for user {user_id[:8]}", "info")
     return Response(
