@@ -237,7 +237,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn('Array.isArray(d.sessions)', DASHBOARD_HTML)
         self.assertIn('user_used_bytes', DASHBOARD_HTML)
         self.assertIn('Account traffic used', DASHBOARD_HTML)
-        self.assertIn('This session', DASHBOARD_HTML)
+        self.assertIn('session traffic', DASHBOARD_HTML)
         self.assertIn('Session traffic may reset on reconnect', DASHBOARD_HTML)
         self.assertNotIn('parseBytesFmt(', DASHBOARD_HTML)
 
