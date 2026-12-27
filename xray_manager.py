@@ -170,10 +170,15 @@ class XrayManager:
         return targets
 
     @staticmethod
+    def _email_for_user(uid: str, link: dict[str, Any]) -> str:
+        # Keep the same StatsService identity in startup config, HandlerService
+        # add/remove, and reconciliation. The shared UID intentionally groups
+        # the logical user's profiles across their different Inbound tags.
+        return str(link.get("custom_uid") or XrayManager._email(uid)).strip()[:64]
+
+    @staticmethod
     def _xray_user(uid: str, link: dict[str, Any], family: str) -> dict[str, Any]:
-        # Optional user-defined UID is also the Xray StatsService email key.
-        # Keep a generated per-profile fallback for old accounts without one.
-        email = str(link.get("custom_uid") or XrayManager._email(uid)).strip()[:64]
+        email = XrayManager._email_for_user(uid, link)
         if family == "trojan":
             return {
                 "password": str(link.get("password") or uid),
@@ -412,7 +417,7 @@ class XrayManager:
         if inbound is None or target is None:
             raise RuntimeError("Cannot add a user before its Xray Inbound is active.")
         family = target["family"]
-        email = self._email(uid)
+        email = self._email_for_user(uid, link)
         user = self._xray_user(uid, link, family)
         # Xray's "api adu" CLI decodes a complete InboundDetourConfig and
         # calls Build() before extracting the clients array; listen and port
@@ -506,7 +511,10 @@ class XrayManager:
             if iid in self._targets and self._is_runtime_inbound(item)
         }
         self._managed = {
-            uid: (self._link_inbound_id(uid, link), self._email(uid))
+            uid: (
+                self._link_inbound_id(uid, link),
+                self._email_for_user(uid, link),
+            )
             for uid, link in snapshot.items()
             if self._eligible(uid, link, inbound_snapshot)
         }
