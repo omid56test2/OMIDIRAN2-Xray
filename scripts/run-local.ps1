@@ -136,22 +136,6 @@ foreach ($Candidate in $PythonCandidates) {
 }
 
 if (-not $PythonVersionText) {
-    foreach ($CommandName in @("python", "python3", "python3.11")) {
-        $PythonInfo = Get-Command $CommandName -ErrorAction SilentlyContinue
-        if (-not $PythonInfo) { continue }
-        $CandidateVersion = Get-PythonVersionOutput -Executable $PythonInfo.Source -PrefixArgs @()
-        if ($CandidateVersion -match "Python\s+(\d+)\.(\d+)") {
-            if ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
-                $PythonCommand = $PythonInfo.Source
-                $PythonPrefixArgs = @()
-                $PythonVersionText = $CandidateVersion
-                break
-            }
-        }
-    }
-}
-
-if (-not $PythonVersionText) {
     Write-Host "Python 3.11 or newer was not found on PATH." -ForegroundColor Yellow
     Write-Host 'Run with your installed interpreter explicitly, for example:' -ForegroundColor Yellow
     Write-Host '  .\scripts\run-local.ps1 -PythonPath "C:\Program Files\Python315\python.exe"' -ForegroundColor Cyan
