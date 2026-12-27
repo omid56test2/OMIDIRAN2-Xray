@@ -824,17 +824,24 @@ def generate_uuid() -> str:
 
 
 def normalize_client_uuid(value: str) -> str:
-    """Accept a 32-hex UUID or its standard 8-4-4-4-12 form."""
+    """Accept an Xray custom ID (1-30 UTF-8 bytes) or a standard UUID."""
     raw = str(value or "").strip()
     if not raw:
         return ""
-    if not (
-        re.fullmatch(r"[0-9a-fA-F]{32}", raw)
-        or re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", raw)
-    ):
-        raise ValueError("Client UUID must contain 32 hexadecimal characters (hyphens are optional).")
-    compact = raw.replace("-", "").lower()
-    return f"{compact[:8]}-{compact[8:12]}-{compact[12:16]}-{compact[16:20]}-{compact[20:32]}"
+    if re.fullmatch(r"[0-9a-fA-F]{32}", raw):
+        compact = raw.lower()
+        return f"{compact[:8]}-{compact[8:12]}-{compact[12:16]}-{compact[16:20]}-{compact[20:32]}"
+    if re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", raw):
+        return raw.lower()
+    if re.search(r"[\x00-\x1f\x7f]", raw):
+        raise ValueError("Client ID cannot contain control characters.")
+    try:
+        byte_length = len(raw.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("Client ID must be valid UTF-8 text.") from exc
+    if not 1 <= byte_length <= 30:
+        raise ValueError("Custom Client ID must contain between 1 and 30 UTF-8 bytes, or be a valid UUID.")
+    return raw
 
 
 def _profile_client_credential(profile_id: str, link: dict) -> str:
@@ -923,7 +930,7 @@ def generate_vless_link(
             "alpn": alpn_val,
         }
     query = "&".join(f"{k}={quote(str(v))}" for k, v in params.items())
-    return f"vless://{uuid}@{host}:{port_val}?{query}#{quote(remark)}"
+    return f"vless://{quote(str(uuid), safe='')}@{host}:{port_val}?{query}#{quote(remark)}"
 
 def build_vless_remark(link: dict) -> str:
     inbound = "OMID"
@@ -956,8 +963,7 @@ def build_vless_remark(link: dict) -> str:
         days_left = "∞"
         expire_date = "UNLIMITED"
 
-    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(link.get("custom_uid") or "")).strip()[:64]
-    identity = f"{inbound}-{email}" + (f" · {custom_uid}" if custom_uid else "")
+    identity = f"{inbound}-{email}"
     return (
         f"{identity} | "
         f"📊{traffic_used}/{traffic_total} | "
@@ -2208,16 +2214,6 @@ async def create_link(request: Request, _=Depends(require_auth)):
     async with LINKS_LOCK:
         if _client_uuid_conflicts(client_uuid, {inbound_id}):
             raise HTTPException(status_code=409, detail="This Client UUID is already used in the selected Inbound.")
-    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
-    if custom_uid:
-        async with LINKS_LOCK:
-            duplicate = any(
-                str(existing.get("custom_uid") or "").casefold() == custom_uid.casefold()
-                for existing in LINKS.values()
-            )
-        if duplicate:
-            raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
-
     try:
         lv = float(body.get("limit_value") or 0)
         lu = body.get("limit_unit") or "GB"
@@ -2347,19 +2343,26 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
             link["label"] = str(body["label"])[:60]
         if "note" in body:
             link["note"] = str(body["note"])[:200]
-        if "custom_uid" in body:
-            candidate_uid = re.sub(
-                r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")
-            ).strip()[:64]
-            if candidate_uid:
-                duplicate = any(
-                    str(other.get("custom_uid") or "").casefold() == candidate_uid.casefold()
-                    and str(other.get("user_group_id") or other_id) != group_id
-                    for other_id, other in LINKS.items()
-                )
-                if duplicate:
-                    raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
-            link["custom_uid"] = candidate_uid
+        if "client_uuid" in body:
+            try:
+                candidate_client_id = normalize_client_uuid(body.get("client_uuid") or "") or generate_uuid()
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            inbound_ids = {
+                str(profile.get("inbound_id") or "")
+                for profile in group_profiles.values()
+                if profile.get("inbound_id")
+            }
+            if _client_uuid_conflicts(candidate_client_id, inbound_ids, ignore_user_group=group_id):
+                raise HTTPException(status_code=409, detail="This Client ID is already used by another User in one of the selected Inbounds.")
+            for profile in group_profiles.values():
+                profile["client_uuid"] = candidate_client_id
+                family, _transport = split_protocol(profile.get("protocol"))
+                if family == "trojan":
+                    profile["password"] = candidate_client_id
+                elif family == "shadowsocks":
+                    profile["ss_password"] = candidate_client_id
+            link = LINKS[uid]
         if "reset_usage" in body and body["reset_usage"]:
             link["used_bytes"] = 0
             link["up_bytes"] = 0
@@ -2404,7 +2407,7 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
                 raise HTTPException(status_code=400, detail=result)
             link["sub_token"] = result
             log_activity("link", f'Sub Token for config "{link["label"]}" set: {result or "cleared"}', "info")
-        if any(k in body for k in ("protocol", "label", "note", "custom_uid", "limit_value", "expires_days", "fingerprint", "alpn", "port", "ip_limit", "speed_limit_value", "sub_token")):
+        if any(k in body for k in ("protocol", "label", "note", "client_uuid", "limit_value", "expires_days", "fingerprint", "alpn", "port", "ip_limit", "speed_limit_value", "sub_token")):
             log_activity("link", f'Config "{link["label"]}" updated', "info")
         new_sub = body.get("sub_id", "UNCHANGED")
         if new_sub != "UNCHANGED":
@@ -2417,7 +2420,7 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
             "active": "active",
             "label": "label",
             "note": "note",
-            "custom_uid": "custom_uid",
+            "client_uuid": "client_uuid",
             "sub_token": "sub_token",
             "limit_bytes": "limit_value",
             "expires_at": "expires_days",
@@ -2670,16 +2673,6 @@ async def create_user(request: Request, _=Depends(require_auth)):
     label = str(body.get("email") or body.get("name") or "").strip()[:60]
     if not label:
         label = "user-" + secrets.token_hex(4)
-    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
-    if custom_uid:
-        async with LINKS_LOCK:
-            duplicate = any(
-                str(existing.get("custom_uid") or "").casefold() == custom_uid.casefold()
-                for existing in LINKS.values()
-            )
-        if duplicate:
-            raise HTTPException(status_code=409, detail="This Custom UID is already assigned to another user.")
-
     try:
         raw_client_uuid = str(body.get("client_uuid") or "").strip()
         client_uuid = normalize_client_uuid(raw_client_uuid) if raw_client_uuid else generate_uuid()
