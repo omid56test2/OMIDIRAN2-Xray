@@ -891,7 +891,7 @@ __DASHBOARD_CSS__
     </div>
   </div>
   <div class="cfg-grid" id="links-grid"></div>
-  <div class="empty" id="links-empty" style="display:none"><i class="ti ti-link-off"></i><p>No configurations yet</p></div>
+  <div class="empty" id="links-empty" style="display:none"><i class="ti ti-user-off"></i><p>No users yet</p></div>
 </section>
 <section class="pg" id="pg-subgroups">
   <div class="topbar">
@@ -2028,7 +2028,7 @@ async function saveEditLink(){
     const r=await authF('/api/links/'+uuid,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw new Error();
     closeModal('modal-edit-link');
-    toast('Configuration updated ✓','ok');loadLinks();
+    toast('User updated ✓','ok');loadLinks();
   }catch(e){toast('Update failed','err')}
 }
 async function toggleActive(uuid,newState){
