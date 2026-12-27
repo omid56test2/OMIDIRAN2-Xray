@@ -109,6 +109,8 @@ jobs:
             curl --fail --silent --show-error http://127.0.0.1:8081/readyz >/dev/null
           docker exec omid-webproxy-default-smoke \
             curl --fail --silent --show-error http://127.0.0.1:8888/stats >/dev/null
+          docker exec omid-webproxy-default-smoke \
+            python3 -c "import socket; socket.create_connection(('127.0.0.1', 2398), 3).close()"
           echo "Panel, Telegram WEB relay, and MTProxy startup checks passed."
 
       - name: Publish tested image to GitHub Container Registry
