@@ -199,7 +199,7 @@ def public_inbound(inbound: dict[str, Any], users: list[dict[str, Any]] | None =
     result = dict(inbound)
     linked_users = users or []
     result["users_count"] = len(linked_users)
-    result["active_users"] = sum(1 for user in linked_users if user.get("active", True))
+    result["active_users"] = sum(1 for user in linked_users if user.get("is_allowed", user.get("active", True)))
     result["runtime_note"] = (
         "Uses the current shared FastAPI relay. Independent Xray listeners and "
         "HTTPUpgrade are not enabled in this migration step."
