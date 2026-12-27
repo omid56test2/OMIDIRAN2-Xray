@@ -161,9 +161,9 @@ def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         requested_port = int(payload.get("port") or DEFAULT_PORT)
     except (TypeError, ValueError):
-        raise ValueError("Port must be an integer between 1 and 65535.")
-    if requested_port != port:
-        raise ValueError("Port must be between 1 and 65535.")
+        raise ValueError("Port must be the current public ingress port 443.")
+    if requested_port != DEFAULT_PORT or port != DEFAULT_PORT:
+        raise ValueError("Only public ingress port 443 is available until independent inbound listeners are implemented.")
 
     fingerprint = str(payload.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
     if fingerprint not in FINGERPRINTS:
