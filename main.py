@@ -2560,7 +2560,6 @@ async def list_users(request: Request, _=Depends(require_auth)):
             "user_id": group_id,
             "user_group_id": group_id,
             "email": link.get("label") or "",
-            "custom_uid": link.get("custom_uid") or "",
             "allowed": is_link_allowed(link),
             "inbound": dict(inbound) if inbound else None,
         })
@@ -2635,7 +2634,6 @@ def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme:
         "user_id": str(link.get("user_group_id") or uid),
         "user_group_id": str(link.get("user_group_id") or uid),
         "email": link.get("label") or "",
-        "custom_uid": link.get("custom_uid") or "",
         "expired": is_link_expired(link),
         "allowed": is_link_allowed(link),
         "inbound": dict(inbound) if inbound else None,
@@ -2714,7 +2712,6 @@ async def create_user(request: Request, _=Depends(require_auth)):
                 sub_token=profile_token,
                 inbound_id=inbound["id"],
                 user_group_id=user_group_id,
-                custom_uid=custom_uid,
                 client_uuid=client_uuid,
             )
             created_ids.append(uid)
@@ -2735,7 +2732,6 @@ async def create_user(request: Request, _=Depends(require_auth)):
         "user_id": user_group_id,
         "user_group_id": user_group_id,
         "email": label,
-        "custom_uid": custom_uid,
         "client_uuid": client_uuid,
         "profile_count": len(profiles),
         "profiles": profiles,
@@ -2796,7 +2792,6 @@ async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_au
                 sub_token=base.get("sub_token") or "",
                 inbound_id=inbound["id"],
                 user_group_id=user_id,
-                custom_uid=base.get("custom_uid") or "",
                 client_uuid=client_uuid,
             )
             created_ids.append(uid)
