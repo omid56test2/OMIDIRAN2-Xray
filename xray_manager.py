@@ -19,7 +19,7 @@ from typing import Any
 from inbound_registry import legacy_inbound_id, normalize_protocol, protocol_parts
 
 logger = logging.getLogger("OMIDIRAN_PANEL.xray")
-_SUPPORTED_FAMILIES = {"vless", "vmess", "trojan"}
+_SUPPORTED_FAMILIES = {"vless", "vmess", "trojan", "shadowsocks"}
 
 
 class XrayManager:
@@ -180,6 +180,13 @@ class XrayManager:
             }
         if family == "vmess":
             return {"id": uid, "email": email, "level": 0}
+        if family == "shadowsocks":
+            return {
+                "password": str(link.get("ss_password") or ""),
+                "method": str(link.get("ss_method") or "aes-256-gcm"),
+                "email": email,
+                "level": 0,
+            }
         return {"id": uid, "email": email, "level": 0}
 
     def _build_inbound(
@@ -199,6 +206,12 @@ class XrayManager:
         settings: dict[str, Any] = {"users": users}
         if family == "vless":
             settings["decryption"] = "none"
+        elif family == "shadowsocks":
+            settings.update({
+                "network": "tcp",
+                "method": str(inbound.get("ss_method") or "aes-256-gcm"),
+                "password": str(inbound.get("ss_master_password") or "internal-placeholder"),
+            })
         return {
             "tag": target["tag"],
             "listen": target["host"],
@@ -327,6 +340,12 @@ class XrayManager:
         settings: dict[str, Any] = {"users": []}
         if family == "vless":
             settings["decryption"] = "none"
+        elif family == "shadowsocks":
+            settings.update({
+                "network": "tcp",
+                "method": str(inbound.get("ss_method") or "aes-256-gcm"),
+                "password": str(inbound.get("ss_master_password") or "internal-placeholder"),
+            })
         return {
             "inbounds": [{
                 "tag": target["tag"],
@@ -397,10 +416,20 @@ class XrayManager:
         # calls Build() before extracting the clients array; listen and port
         # are required even though HandlerService only consumes tag + user.
         inbound_config = self._inbound_payload(inbound_id, inbound, target)["inbounds"][0]
-        inbound_config["settings"] = {
-            "clients": [user],
-            **({"decryption": "none"} if family == "vless" else {}),
-        }
+        if family == "shadowsocks":
+            # Xray's adu command extracts ServerConfig.Users for Shadowsocks.
+            # Classic AEAD permits per-user method/password and live AddUser.
+            inbound_config["settings"] = {
+                "network": "tcp",
+                "method": str(inbound.get("ss_method") or "aes-256-gcm"),
+                "password": str(inbound.get("ss_master_password") or "internal-placeholder"),
+                "users": [user],
+            }
+        else:
+            inbound_config["settings"] = {
+                "clients": [user],
+                **({"decryption": "none"} if family == "vless" else {}),
+            }
         user_config = {"inbounds": [inbound_config]}
         path = await self._write_temp_json("add-user-", user_config)
         try:
