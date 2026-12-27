@@ -152,9 +152,9 @@ class NativeRelayCryptoTests(unittest.TestCase):
             "const androidNonce=/^#android=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]||'';",
             relay.BRIDGE_HTML,
         )
-        self.assertIn("source.origin!==event.origin", relay.BRIDGE_HTML)
+        self.assertIn("origin.origin!==event.origin", relay.BRIDGE_HTML)
         self.assertIn("keys.length!==2", relay.BRIDGE_HTML)
-        self.assertIn("source.hostname!=='127.0.0.1'", relay.BRIDGE_HTML)
+        self.assertIn("origin.hostname!=='127.0.0.1'", relay.BRIDGE_HTML)
 
     def test_bridge_releases_server_session_when_carrier_fails(self):
         html, _csp = relay.render_bridge_page(
