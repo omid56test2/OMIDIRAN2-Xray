@@ -2140,6 +2140,8 @@ async def _native_twp_bridge_response(request: Request) -> HTMLResponse | None:
         return None
     if not webproxy_runtime_configured() or not (INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True):
         return None
+    if not await webproxy_runtime_ready():
+        return None
     try:
         signing_key = _webproxy_signing_key()
     except Exception:
@@ -2182,6 +2184,8 @@ async def native_twp_create_session(request: Request):
         raise HTTPException(status_code=404, detail="Not found")
     if not webproxy_runtime_configured() or not (INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True):
         raise HTTPException(status_code=404, detail="Web Proxy unavailable")
+    if not await webproxy_runtime_ready():
+        raise HTTPException(status_code=503, detail="MTProxy backend is not ready")
     if not re.match(r"^application/octet-stream(?:\s*;.*)?$", request.headers.get("content-type", ""), re.I):
         raise HTTPException(status_code=415, detail="Unsupported content type")
     authorization = str(request.headers.get("authorization") or "")
