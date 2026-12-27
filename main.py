@@ -879,8 +879,9 @@ def generate_vless_link(
     fingerprint: str | None = None,
     alpn: str | None = None,
     port: int | None = None,
+    relay_id: str | None = None,
 ) -> str:
-    """Generate a VLESS share-link for WS or XHTTP packet/stream-up."""
+    """Generate a VLESS share-link using client UUID while keeping relay path profile-specific."""
     protocol = normalize_protocol(protocol)
     family, transport = split_protocol(protocol)
     if family != "vless":
@@ -895,8 +896,9 @@ def generate_vless_link(
     if not (MIN_PORT <= port_val <= MAX_PORT):
         port_val = DEFAULT_PORT
 
+    path_id = str(relay_id or uuid)
     if transport == "ws":
-        path = f"/ws/{uuid}"
+        path = f"/ws/{path_id}"
         params = {
             "encryption": "none",
             "security": "tls",
@@ -908,7 +910,7 @@ def generate_vless_link(
             "alpn": alpn_val,
         }
     else:
-        path = f"/xhttp-siz10/{transport}/{uuid}"
+        path = f"/xhttp-siz10/{transport}/{path_id}"
         params = {
             "encryption": "none",
             "security": "tls",
@@ -1045,8 +1047,9 @@ def generate_vmess_link(
     fingerprint: str | None = None,
     alpn: str | None = None,
     protocol: str = "vmess-ws",
+    relay_id: str | None = None,
 ) -> str:
-    """Generate a VMess share-link for WS or XHTTP packet/stream-up."""
+    """Generate a VMess share-link using client UUID and a profile-specific relay path."""
     protocol = normalize_protocol(protocol)
     family, transport = split_protocol(protocol)
     if family != "vmess":
@@ -1072,6 +1075,7 @@ def generate_vmess_link(
     if vmess_mode not in ("packet-up", "stream-up"):
         vmess_mode = ""
 
+    path_id = str(relay_id or uuid)
     if is_xhttp:
         # v2rayNG's current VMess standard-URI parser maps:
         #   type=xhttp -> network=xhttp
@@ -1084,7 +1088,7 @@ def generate_vmess_link(
             "type": "xhttp",
             "mode": vmess_mode,
             "host": host,
-            "path": f"/xhttp-siz10/{vmess_mode}/{uuid}",
+            "path": f"/xhttp-siz10/{vmess_mode}/{path_id}",
             "security": "tls",
             "sni": host,
             "fp": fp,
@@ -1107,7 +1111,7 @@ def generate_vmess_link(
         "net": "ws",
         "type": "none",
         "host": host,
-        "path": f"/vmess/{uuid}",
+        "path": f"/vmess/{path_id}",
         "tls": "tls",
         "sni": host,
         "alpn": alpn_val,
@@ -1142,7 +1146,7 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
 
     if family == "vmess":
         return generate_vmess_link(
-            client_uuid, host, remark=remark,
+            client_uuid, host, remark=remark, relay_id=uid,
             port=link.get("port"),
             fingerprint=link.get("fingerprint"),
             alpn=link.get("alpn"),
@@ -1160,7 +1164,7 @@ def vless_link_for_link(link: dict, uid: str, host: str) -> str:
         )
 
     return generate_vless_link(
-        client_uuid, host, remark=remark, protocol=proto,
+        client_uuid, host, remark=remark, protocol=proto, relay_id=uid,
         fingerprint=link.get("fingerprint"),
         alpn=link.get("alpn"),
         port=link.get("port"),
