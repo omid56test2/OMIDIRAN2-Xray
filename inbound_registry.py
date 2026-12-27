@@ -1,0 +1,207 @@
+"""Backward-compatible logical inbound registry for OMIDIRAN2.
+
+This first migration layer groups the panel's existing per-user links into
+stable inbound profiles. It deliberately does not pretend that these profiles
+are independent Xray listeners: current WebSocket/XHTTP routes remain the
+runtime adapters until the multi-listener engine is implemented and tested.
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import datetime
+from typing import Any
+
+SUPPORTED_PROTOCOLS = (
+    "vless-ws", "vless-xhttp-packet-up", "vless-xhttp-stream-up",
+    "vmess-ws", "vmess-xhttp-packet-up", "vmess-xhttp-stream-up",
+    "trojan-ws", "trojan-xhttp-packet-up", "trojan-xhttp-stream-up",
+)
+DEFAULT_PROTOCOL = "vless-ws"
+DEFAULT_PORT = 443
+FINGERPRINTS = (
+    "chrome", "firefox", "safari", "ios", "android", "edge",
+    "360", "qq", "random", "randomized",
+)
+DEFAULT_FINGERPRINT = "chrome"
+
+
+def normalize_protocol(value: Any) -> str:
+    """Return a known protocol key; unknown legacy values fall back safely."""
+    protocol = str(value or DEFAULT_PROTOCOL).strip().lower()
+    aliases = {
+        "xhttp-packet-up": "vless-xhttp-packet-up",
+        "xhttp-stream-up": "vless-xhttp-stream-up",
+        "xhttp-stream-one": "vless-xhttp-stream-up",
+    }
+    protocol = aliases.get(protocol, protocol)
+    return protocol if protocol in SUPPORTED_PROTOCOLS else DEFAULT_PROTOCOL
+
+
+def protocol_parts(protocol: Any) -> tuple[str, str, str]:
+    """Return protocol family, transport and optional XHTTP mode."""
+    value = normalize_protocol(protocol)
+    family, suffix = value.split("-", 1)
+    if suffix == "ws":
+        return family, "ws", ""
+    if suffix.startswith("xhttp-"):
+        return family, "xhttp", suffix.removeprefix("xhttp-")
+    return "vless", "ws", ""
+
+
+def safe_port(value: Any) -> int:
+    try:
+        port = int(value or DEFAULT_PORT)
+    except (TypeError, ValueError):
+        return DEFAULT_PORT
+    return port if 1 <= port <= 65535 else DEFAULT_PORT
+
+
+def legacy_inbound_id(protocol: Any, port: Any = DEFAULT_PORT) -> str:
+    """Stable ID so repeated restarts never duplicate migrated profiles."""
+    key = f"{normalize_protocol(protocol)}|{safe_port(port)}"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:20]
+    return f"legacy-{digest}"
+
+
+def _legacy_record(protocol: str, port: int, inbound_id: str) -> dict[str, Any]:
+    family, transport, mode = protocol_parts(protocol)
+    label_transport = "WebSocket" if transport == "ws" else f"XHTTP {mode}"
+    now = datetime.now().astimezone().isoformat()
+    return {
+        "id": inbound_id,
+        "remark": f"Legacy {family.upper()} {label_transport} · {port}",
+        "protocol": protocol,
+        "family": family,
+        "transport": transport,
+        "mode": mode or None,
+        "security": "tls",
+        "port": port,
+        "fingerprint": DEFAULT_FINGERPRINT,
+        "alpn": "",
+        "enabled": True,
+        "source": "legacy-migration",
+        "runtime_mode": "existing-relay",
+        "listener_scope": "shared-ingress",
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def migrate_legacy_links(
+    links: dict[str, dict[str, Any]],
+    stored_inbounds: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Load existing inbounds and attach old links without changing credentials.
+
+    Existing link dictionaries are mutated only to add a missing inbound_id.
+    UUID/password/subscription token/quota/expiry/traffic fields are untouched.
+    """
+    if isinstance(stored_inbounds, list):
+        inbounds = {
+            str(item.get("id")): dict(item)
+            for item in stored_inbounds
+            if isinstance(item, dict) and item.get("id")
+        }
+    elif isinstance(stored_inbounds, dict):
+        inbounds = {
+            str(key): dict(value)
+            for key, value in stored_inbounds.items()
+            if isinstance(value, dict)
+        }
+    else:
+        inbounds = {}
+
+    for uid, link in links.items():
+        if not isinstance(link, dict):
+            continue
+        protocol = normalize_protocol(link.get("protocol"))
+        port = safe_port(link.get("port"))
+        link["protocol"] = protocol
+
+        existing_id = str(link.get("inbound_id") or "")
+        if existing_id and existing_id in inbounds:
+            continue
+
+        inbound_id = legacy_inbound_id(protocol, port)
+        if inbound_id not in inbounds:
+            inbounds[inbound_id] = _legacy_record(protocol, port, inbound_id)
+        link["inbound_id"] = inbound_id
+
+    return inbounds
+
+
+def ensure_legacy_inbound(
+    inbounds: dict[str, dict[str, Any]],
+    protocol: Any,
+    port: Any = DEFAULT_PORT,
+) -> str:
+    """Find or create the deterministic compatibility profile for old APIs."""
+    normalized = normalize_protocol(protocol)
+    normalized_port = safe_port(port)
+    inbound_id = legacy_inbound_id(normalized, normalized_port)
+    if inbound_id not in inbounds:
+        inbounds[inbound_id] = _legacy_record(normalized, normalized_port, inbound_id)
+    return inbound_id
+
+
+def create_inbound_record(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build a validated profile for the currently implemented relay families."""
+    protocol_raw = str(payload.get("protocol") or "").strip().lower()
+    if protocol_raw not in SUPPORTED_PROTOCOLS:
+        raise ValueError("Unsupported protocol. Choose one of the nine existing protocol/transport combinations.")
+
+    protocol = protocol_raw
+    family, transport, mode = protocol_parts(protocol)
+    security = str(payload.get("security") or "tls").strip().lower()
+    if security != "tls":
+        raise ValueError("The current public relay supports TLS termination only.")
+
+    port = safe_port(payload.get("port"))
+    try:
+        requested_port = int(payload.get("port") or DEFAULT_PORT)
+    except (TypeError, ValueError):
+        raise ValueError("Port must be an integer between 1 and 65535.")
+    if requested_port != port:
+        raise ValueError("Port must be between 1 and 65535.")
+
+    fingerprint = str(payload.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+    if fingerprint not in FINGERPRINTS:
+        fingerprint = DEFAULT_FINGERPRINT
+
+    remark = str(payload.get("remark") or payload.get("name") or "").strip()[:60]
+    if not remark:
+        raise ValueError("Inbound name is required.")
+
+    now = datetime.now().astimezone().isoformat()
+    return {
+        "id": "in-" + secrets.token_hex(10),
+        "remark": remark,
+        "protocol": protocol,
+        "family": family,
+        "transport": transport,
+        "mode": mode or None,
+        "security": security,
+        "port": port,
+        "fingerprint": fingerprint,
+        "alpn": str(payload.get("alpn") or "").strip()[:100],
+        "enabled": True,
+        "source": "panel",
+        "runtime_mode": "existing-relay",
+        "listener_scope": "shared-ingress",
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def public_inbound(inbound: dict[str, Any], users: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Return a detached, safe inbound object with summary counters."""
+    result = dict(inbound)
+    linked_users = users or []
+    result["users_count"] = len(linked_users)
+    result["active_users"] = sum(1 for user in linked_users if user.get("active", True))
+    result["runtime_note"] = (
+        "Uses the current shared FastAPI relay. Independent Xray listeners and "
+        "HTTPUpgrade are not enabled in this migration step."
+    )
+    return result
