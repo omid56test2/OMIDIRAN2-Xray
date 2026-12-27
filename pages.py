@@ -2070,7 +2070,7 @@ async function loadLinks(){
       const inboundBadges=userProfiles.map(profile=>{
         const inboundName=profile.inbound?.remark||inbounds.find(item=>item.id===profile.inbound_id)?.remark||profile.protocol||'Inbound';
         return '<span class="user-inbound-chip">'+esc(inboundName)+'</span>';
-      }).join('');
+      }).join('')+(first.webproxy_assigned?'<span class="user-inbound-chip user-webproxy-chip"><i class="ti ti-brand-telegram"></i> Telegram Web Proxy</span>':'');
       const safeSubUrlJs=JSON.stringify(subUrl).replace(/"/g,'&quot;').replace(/</g,'&lt;');
       const safeLabelJs=JSON.stringify(label).replace(/"/g,'&quot;').replace(/</g,'&lt;');
       const safeUserId=esc(userId);
@@ -2111,6 +2111,7 @@ async function loadLinks(){
             '<button class="btn btn-sm btn-g btn-icon" onclick="copyUserSubscription('+safeSubUrlJs+')" title="Copy subscription URL" aria-label="Copy subscription URL"><i class="ti ti-copy"></i></button>' +
             '<button class="btn btn-sm btn-g btn-icon" onclick="showUserSubscriptionQR('+safeSubUrlJs+','+safeLabelJs+')" title="Subscription QR" aria-label="Subscription QR"><i class="ti ti-qrcode"></i></button>' +
           '</div>' +
+          (first.webproxy_assigned?'<span class="user-actions-separator" aria-hidden="true"></span><div class="user-action-group" aria-label="Telegram Web Proxy actions"><button class="btn btn-sm btn-g btn-icon user-webproxy-action" onclick="openUserWebProxy(\\''+safeUserId+'\\', '+safeLabelJs+')" title="Get Telegram Web Proxy link" aria-label="Get Telegram Web Proxy link"><i class="ti ti-brand-telegram"></i></button></div>':'') +
           '<span class="user-actions-separator" aria-hidden="true"></span>' +
           '<div class="user-action-group" aria-label="User management actions">' +
             '<button class="btn btn-sm btn-amber btn-icon" onclick="openEditUser(\''+safeUserId+'\')" title="Edit User" aria-label="Edit User"><i class="ti ti-edit"></i></button>' +
@@ -2325,6 +2326,49 @@ async function saveEditLink(){
     toast('User and Inbounds updated ✓','ok');
     await loadLinks();await loadInbounds();
   }catch(e){toast(e.message||'Update failed','err');await loadLinks().catch(()=>{})}
+}
+async function toggleWebProxyInbound(enabled){
+  const button=document.querySelector('#inbounds-grid .inbound-info-card-webproxy .inbound-info-footer button');
+  if(button)button.disabled=true;
+  try{
+    const r=await authF('/api/inbounds/'+encodeURIComponent(TELEGRAM_WEBPROXY_INBOUND_ID),{
+      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!!enabled})
+    });
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Could not update Telegram Web Proxy');
+    toast(enabled?'Telegram Web Proxy enabled ✓':'Telegram Web Proxy disabled','ok');
+    await loadInbounds();await loadLinks();
+  }catch(e){toast(e.message||'Web Proxy update failed','err');await loadInbounds();}
+}
+async function openUserWebProxy(userId,label){
+  try{
+    const r=await authF('/api/users/'+encodeURIComponent(userId)+'/webproxy');
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Could not load this User Web Proxy link');
+    currentWebProxyLink=String(d.link||'');
+    if(!currentWebProxyLink)throw new Error('The Web Proxy link was not returned');
+    const linkInput=document.getElementById('webproxy-link-input');
+    const bridgeInput=document.getElementById('webproxy-bridge-input');
+    if(linkInput)linkInput.value=currentWebProxyLink;
+    if(bridgeInput)bridgeInput.value=String(d.bridge_url||'');
+    document.getElementById('webproxy-link-title').textContent=(label||'User')+' · Telegram Web Proxy';
+    openModal('modal-webproxy-link');
+  }catch(e){toast(e.message||'Could not load Web Proxy link','err');}
+}
+async function copyWebProxyLink(){
+  if(!currentWebProxyLink)return;
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(currentWebProxyLink);
+    else{
+      const field=document.getElementById('webproxy-link-input');
+      field?.select();
+      if(!document.execCommand('copy'))throw new Error('Clipboard unavailable');
+    }
+    toast('Telegram Web Proxy link copied ✓','ok');
+  }catch(e){toast('Copy failed — select the link manually','err')}
+}
+function openWebProxyLink(){
+  if(currentWebProxyLink)window.open(currentWebProxyLink,'_blank','noopener,noreferrer');
 }
 async function copyUserSubscription(url){
   try{
