@@ -125,13 +125,14 @@ class DashboardJavaScriptTests(unittest.TestCase):
             'id="cp-current-password"',
             'id="cp-new-user"',
             'id="cp-new-password"',
-            'id="cp-confirm-password"',
         ):
             self.assertIn(field, DASHBOARD_HTML)
         self.assertIn('current_username:currentUser', DASHBOARD_HTML)
         self.assertIn('current_password:currentPassword', DASHBOARD_HTML)
         self.assertIn('new_username:newUser', DASHBOARD_HTML)
         self.assertIn('new_password:newPassword', DASHBOARD_HTML)
+        self.assertNotIn('cp-confirm-password', DASHBOARD_HTML)
+        self.assertNotIn('CONFIRM NEW PASSWORD', DASHBOARD_HTML)
         self.assertIn('newPassword.length<8', DASHBOARD_HTML)
         self.assertNotIn('id="cp-user"', DASHBOARD_HTML)
         self.assertNotIn('id="cp-cur"', DASHBOARD_HTML)
