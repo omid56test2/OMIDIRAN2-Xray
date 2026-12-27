@@ -1,6 +1,7 @@
 param(
     [int]$Port = 8000,
-    [switch]$Stop
+    [switch]$Stop,
+    [string]$PythonPath = ""
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -62,7 +63,8 @@ if (Test-Path $PidFile) {
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
 }
 
-# Locate Python 3.11 or newer without allowing a missing py.exe runtime to abort the script.
+# Prefer the installed python.exe on PATH (including newer versions such as 3.15).
+# The optional -PythonPath argument allows an explicit interpreter path.
 function Get-PythonVersionOutput([string]$Executable, [string[]]$PrefixArgs) {
     $SavedErrorActionPreference = $ErrorActionPreference
     try {
@@ -73,7 +75,7 @@ function Get-PythonVersionOutput([string]$Executable, [string[]]$PrefixArgs) {
             return (($Output | Out-String).Trim())
         }
     } catch {
-        # A launcher can exist even when no Python runtime is installed.
+        # Ignore unavailable launchers/candidates and keep checking.
     } finally {
         $ErrorActionPreference = $SavedErrorActionPreference
     }
@@ -83,17 +85,52 @@ function Get-PythonVersionOutput([string]$Executable, [string[]]$PrefixArgs) {
 $PythonCommand = $null
 $PythonPrefixArgs = @()
 $PythonVersionText = $null
+$PythonCandidates = @()
+
+if (-not [string]::IsNullOrWhiteSpace($PythonPath)) {
+    if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
+        throw "The PythonPath supplied does not exist: $PythonPath"
+    }
+    $PythonCandidates += [pscustomobject]@{ Executable = $PythonPath; PrefixArgs = @() }
+}
+
+# Check real python.exe commands before the Python launcher. This avoids
+# asking py.exe for a version (for example 3.11) that is not installed.
+foreach ($CommandName in @("python", "python3", "python3.11")) {
+    $CommandInfos = @(Get-Command $CommandName -All -ErrorAction SilentlyContinue)
+    foreach ($CommandInfo in $CommandInfos) {
+        $ExecutablePath = $CommandInfo.Source
+        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) { $ExecutablePath = $CommandInfo.Path }
+        if ([string]::IsNullOrWhiteSpace($ExecutablePath)) { continue }
+        if ($ExecutablePath -match "\\Microsoft\\WindowsApps\\") { continue }
+        $AlreadyAdded = $false
+        foreach ($Existing in $PythonCandidates) {
+            if ($Existing.Executable -ieq $ExecutablePath) { $AlreadyAdded = $true; break }
+        }
+        if (-not $AlreadyAdded) {
+            $PythonCandidates += [pscustomobject]@{ Executable = $ExecutablePath; PrefixArgs = @() }
+        }
+    }
+}
+
+# Last-resort launcher fallback: use its active Python 3 runtime, not a hard-coded 3.11.
 $PyLauncher = Get-Command py -ErrorAction SilentlyContinue
 if ($PyLauncher) {
-    foreach ($CandidateArgs in @(@("-3.11"), @("-3"))) {
-        $CandidateVersion = Get-PythonVersionOutput -Executable $PyLauncher.Source -PrefixArgs $CandidateArgs
-        if ($CandidateVersion -match "Python\s+(\d+)\.(\d+)") {
-            if ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
-                $PythonCommand = $PyLauncher.Source
-                $PythonPrefixArgs = $CandidateArgs
-                $PythonVersionText = $CandidateVersion
-                break
-            }
+    $LauncherPath = $PyLauncher.Source
+    if ([string]::IsNullOrWhiteSpace($LauncherPath)) { $LauncherPath = $PyLauncher.Path }
+    if (-not [string]::IsNullOrWhiteSpace($LauncherPath)) {
+        $PythonCandidates += [pscustomobject]@{ Executable = $LauncherPath; PrefixArgs = @("-3") }
+    }
+}
+
+foreach ($Candidate in $PythonCandidates) {
+    $CandidateVersion = Get-PythonVersionOutput -Executable $Candidate.Executable -PrefixArgs @($Candidate.PrefixArgs)
+    if ($CandidateVersion -match "Python\s+(\d+)\.(\d+)") {
+        if ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
+            $PythonCommand = $Candidate.Executable
+            $PythonPrefixArgs = @($Candidate.PrefixArgs)
+            $PythonVersionText = $CandidateVersion
+            break
         }
     }
 }
@@ -115,10 +152,10 @@ if (-not $PythonVersionText) {
 }
 
 if (-not $PythonVersionText) {
-    Write-Host "Python 3.11 or newer was not found." -ForegroundColor Yellow
-    Write-Host "Install it with this command, then close and reopen PowerShell:" -ForegroundColor Yellow
-    Write-Host "  winget install -e --id Python.Python.3.11" -ForegroundColor Cyan
-    throw "Python 3.11+ runtime is missing. Docker is not required; install Python and rerun this script."
+    Write-Host "Python 3.11 or newer was not found on PATH." -ForegroundColor Yellow
+    Write-Host 'Run with your installed interpreter explicitly, for example:' -ForegroundColor Yellow
+    Write-Host '  .\scripts\run-local.ps1 -PythonPath "C:\Program Files\Python315\python.exe"' -ForegroundColor Cyan
+    throw "Python 3.11+ runtime was not detected. Docker is not required; specify -PythonPath and rerun."
 }
 Write-Host "Using $PythonVersionText" -ForegroundColor Cyan
 
