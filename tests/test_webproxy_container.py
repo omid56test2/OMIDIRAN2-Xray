@@ -258,6 +258,16 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertNotIn("proxy_add_x_forwarded_for", self.script)
 
 
+    def test_dashboard_routes_bypass_restarting_webproxy_relay(self):
+        self.assertIn("map \\$arg_bridge \\$webproxy_root_upstream", self.script)
+        self.assertIn("default 127.0.0.1:$APP_PORT;", self.script)
+        self.assertIn("~.+ 127.0.0.1:$RELAY_PORT;", self.script)
+        self.assertIn("location = / {", self.script)
+        self.assertIn("proxy_pass http://\\$webproxy_root_upstream;", self.script)
+        self.assertIn("location ^~ /api/v1/ {", self.script)
+        self.assertIn("location / {", self.script)
+        self.assertIn("proxy_pass http://127.0.0.1:$APP_PORT;", self.script)
+
     def test_profile_changes_reload_only_the_webproxy_children(self):
         self.assertIn('trap handle_reload USR1', self.script)
         self.assertIn('RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"', self.script)
