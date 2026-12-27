@@ -608,40 +608,52 @@ def _native_webproxy_user_allowed(user_id: str) -> bool:
     return bool(user_profiles) and any(is_link_allowed(link) for link in user_profiles)
 
 
-def _native_twp_account(user_id: str, uplink: int, downlink: int, session_token: str) -> None:
-    """Account Web Proxy bytes once against the logical user's primary profile."""
+async def _native_twp_account(
+    user_id: str,
+    uplink: int,
+    downlink: int,
+    session_token: str,
+    atomic: bool = False,
+) -> int:
+    """Atomically reserve logical-user quota and account relayed Web Proxy bytes."""
     total = max(0, int(uplink or 0)) + max(0, int(downlink or 0))
     if total <= 0:
-        return
+        return 0
     uid = str(user_id)
-    primary_id = next(
-        (key for key, link in LINKS.items()
-         if str(link.get("user_group_id") or key) == uid),
-        None,
-    )
-    if primary_id is None:
-        return
-    primary = LINKS.get(primary_id)
-    if primary is None:
-        return
-    primary["used_bytes"] = max(0, int(primary.get("used_bytes", 0) or 0)) + total
-    primary["up_bytes"] = max(0, int(primary.get("up_bytes", 0) or 0)) + max(0, int(uplink or 0))
-    primary["down_bytes"] = max(0, int(primary.get("down_bytes", 0) or 0)) + max(0, int(downlink or 0))
-    stats["total_bytes"] += total
-    hourly_traffic[datetime.now(IRAN_TZ).strftime("%H:00")] += total
-    connection_id = NATIVE_TWP_CONNECTIONS.get(str(session_token))
-    if connection_id:
-        connection = connections.get(connection_id)
-        if connection is not None:
-            connection["bytes"] = max(0, int(connection.get("bytes", 0) or 0)) + total
+    from quota_policy import quota_allowance
+
+    async with LINKS_LOCK:
+        user_profiles = [
+            (key, link) for key, link in LINKS.items()
+            if str(link.get("user_group_id") or key) == uid
+        ]
+        if not user_profiles or not any(is_link_allowed(link) for _key, link in user_profiles):
+            return 0
+
+        primary_id, primary = user_profiles[0]
+        quota_link = dict(primary)
+        quota_link["used_bytes"] = logical_user_used_bytes(primary)
+        accepted = quota_allowance(quota_link, total)
+        # A first 64-byte MTProxy handshake is indivisible: don't charge a
+        # partial header that cannot be sent to the backend.
+        if accepted <= 0 or (atomic and accepted < total):
+            return 0
+
+        primary["used_bytes"] = max(0, int(primary.get("used_bytes", 0) or 0)) + accepted
+        if uplink:
+            primary["up_bytes"] = max(0, int(primary.get("up_bytes", 0) or 0)) + accepted
+        else:
+            primary["down_bytes"] = max(0, int(primary.get("down_bytes", 0) or 0)) + accepted
+        stats["total_bytes"] += accepted
+        hourly_traffic[datetime.now(IRAN_TZ).strftime("%H:00")] += accepted
+        connection_id = NATIVE_TWP_CONNECTIONS.get(str(session_token))
+        if connection_id:
+            connection = connections.get(connection_id)
+            if connection is not None:
+                connection["bytes"] = max(0, int(connection.get("bytes", 0) or 0)) + accepted
+
     request_save()
-    if not _native_webproxy_user_allowed(uid):
-        try:
-            asyncio.get_running_loop().create_task(
-                _native_twp_registry().drop_user(uid, "quota_or_account_limit")
-            )
-        except RuntimeError:
-            pass
+    return accepted
 
 
 async def _native_twp_throttle(user_id: str, amount: int) -> None:
