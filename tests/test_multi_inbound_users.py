@@ -174,7 +174,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
         trojan_profile = by_protocol["trojan-ws"]
         trojan_url = urlsplit(trojan_profile["client_link"])
-        self.assertEqual(trojan_url.password, expected_uuid)
+        self.assertEqual(trojan_url.username, expected_uuid)
         self.assertEqual(parse_qs(trojan_url.query)["path"][0], "/trojan/" + trojan_profile["uuid"])
         self.assertEqual(main.LINKS[trojan_profile["uuid"]]["password"], expected_uuid)
 
