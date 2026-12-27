@@ -228,6 +228,9 @@ class DashboardJavaScriptTests(unittest.TestCase):
             'id="conns-visible-count"',
         ):
             self.assertIn(field, DASHBOARD_HTML)
+        self.assertIn('<option value="telegram-webproxy">Telegram Web Proxy</option>', DASHBOARD_HTML)
+        self.assertIn("'telegram-webproxy':['Telegram Web Proxy','pc-webproxy']", DASHBOARD_HTML)
+        self.assertIn("p.includes('telegram-webproxy')", DASHBOARD_HTML)
         self.assertIn('let connectionRequestSequence=0', DASHBOARD_HTML)
         self.assertIn('let expandedConnectionIps=new Set()', DASHBOARD_HTML)
         self.assertIn('const grouped=new Map()', DASHBOARD_HTML)
