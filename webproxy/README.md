@@ -64,8 +64,13 @@ the panel from starting.
 
 Keep only the platform's single public application port routed from the internet.
 Do **not** create public mappings for the relay/admin, panel, MTProxy, or stats
-ports. The defaults are internal only: panel `8100`, relay `8080`, relay
-admin `8081`, MTProxy backend `2398`, and MTProxy stats `8888`.
+ports. The container reserves the platform's `PORT` first, then automatically
+assigns unique internal ports. Preferred defaults are panel `8100`, relay
+`8080`, relay admin `8081`, MTProxy backend `2398`, and MTProxy stats
+`8888`. If a preferred value conflicts with the public port or an explicit
+operator override, an unset internal service moves into the private
+`18000–18999` range. Explicit conflicting overrides fail with a clear error
+instead of silently changing an operator's chosen port.
 
 **MTProxy networking caveat:** the stock official MTProxy command-line backend
 binds its listener to all container interfaces; the profile's `backend` address
@@ -106,9 +111,11 @@ The shared state and `profiles.json` live under the persistent `DATA_DIR`.
 The profile file and signing key directory are created with restrictive
 permissions. The container enables the relay by default and detects the public
 hostname from the host's environment; users do not need to configure relay
-variables. Keep the platform's HTTPS ingress on the single public `PORT`
-(default 8000), enable WebSocket upgrades, and do not expose any loopback
-service ports.
+variables. The actual relay port selected at startup is exported into the
+panel process and displayed on the Web Proxy Inbound card; no port needs
+to be entered manually in Altare. Keep the platform's HTTPS ingress on the
+single public `PORT` (default 8000), enable WebSocket upgrades, and do not
+expose any loopback service ports.
 
 ## Published Docker image
 
