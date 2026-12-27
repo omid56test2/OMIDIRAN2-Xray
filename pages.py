@@ -1810,12 +1810,20 @@ async function loadLinks(){
       const clientUuid=first.client_uuid||first.uuid||'—';
       const shortClientUuid=clientUuid==='—'?'—':clientUuid.slice(0,8)+'…';
       const subToken=first.user_sub_token||first.sub_token||'—';
-      const used=Number(first.user_used_bytes??userProfiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0));
-      const limit=Number(first.user_limit_bytes??first.limit_bytes)||0;
+      const used=Math.max(0,Number(first.user_used_bytes??userProfiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0))||0);
+      const limit=Math.max(0,Number(first.user_limit_bytes??first.limit_bytes)||0);
       const usedLabel=fmtB(used);
       const limitLabel=limit>0?fmtB(limit):'Unlimited';
+      const usagePercent=limit>0?Math.min(100,Math.max(0,(used/limit)*100)):0;
+      const usagePercentLabel=Math.round(usagePercent);
+      const usageTone=usagePercent>=90?'critical':'';
       const expiry=first.expires_at||null;
       const expired=!!first.expired;
+      const expiryTimestamp=expiry?Date.parse(expiry):NaN;
+      const remainingDays=Number.isFinite(expiryTimestamp)?Math.ceil((expiryTimestamp-Date.now())/86400000):null;
+      const expiryTone=!expiry?'unlimited':(!Number.isFinite(remainingDays)||expired||remainingDays<=0)?'expired':remainingDays<=3?'warning':'normal';
+      const expiryDisplay=!expiry?'Unlimited':expiryTone==='expired'?'Expired':String(remainingDays)+(remainingDays===1?' day remaining':' days remaining');
+      const usageAria=limit>0?usedLabel+' of '+limitLabel+' ('+usagePercentLabel+'% used)':usedLabel+' used, unlimited quota';
       const ipLimit=Number(first.ip_limit)||0;
       const activeIps=Number(first.user_connected_ips)||0;
       const activeProfiles=userProfiles.filter(p=>p.allowed!==undefined?!!p.allowed:(p.active&&!p.expired)).length;
@@ -1824,7 +1832,6 @@ async function loadLinks(){
         const inboundName=profile.inbound?.remark||inbounds.find(item=>item.id===profile.inbound_id)?.remark||profile.protocol||'Inbound';
         return '<span class="user-inbound-chip">'+esc(inboundName)+'</span>';
       }).join('');
-      const safeSubUrl=esc(subUrl);
       const safeSubUrlJs=JSON.stringify(subUrl).replace(/"/g,'&quot;').replace(/</g,'&lt;');
       const safeLabelJs=JSON.stringify(label).replace(/"/g,'&quot;').replace(/</g,'&lt;');
       const safeUserId=esc(userId);
@@ -1839,13 +1846,26 @@ async function loadLinks(){
           '<div class="user-group-status '+(userEnabled?'enabled':'disabled')+'">'+(userEnabled?'ENABLED':'DISABLED')+'</div>' +
         '</header>' +
         '<div class="user-account-summary">' +
-          '<span><i class="ti ti-chart-donut"></i> '+usedLabel+' / '+limitLabel+'</span>' +
           '<span><i class="ti ti-world"></i> '+activeIps+' / '+(ipLimit>0?ipLimit:'∞')+' IPs</span>' +
-          '<span><i class="ti ti-calendar"></i> '+(expiry?expChip(expiry,expired):'Unlimited')+'</span>' +
           '<span><i class="ti ti-key"></i> '+esc(subToken)+'</span>' +
         '</div>' +
+        '<div class="user-usage-expiry">' +
+          '<section class="user-usage-card user-usage-traffic">' +
+            '<div class="user-usage-head">' +
+              '<span class="user-usage-label"><i class="ti ti-database"></i> Traffic used</span>' +
+              '<strong class="user-usage-value">'+usedLabel+' <small>/ '+limitLabel+'</small></strong>' +
+            '</div>' +
+            '<div class="user-usage-track '+(limit>0?'':'is-unlimited')+'" role="progressbar" aria-label="Traffic used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+usagePercentLabel+'" aria-valuetext="'+esc(usageAria)+'">' +
+              '<span class="user-usage-fill '+usageTone+'" style="width:'+usagePercent+'%"></span>' +
+            '</div>' +
+            '<div class="user-usage-foot"><span>'+(limit>0?'Quota usage':'Unlimited quota')+'</span><strong>'+(limit>0?usagePercentLabel+'%':'∞')+'</strong></div>' +
+          '</section>' +
+          '<section class="user-usage-card user-expiry-card '+expiryTone+'">' +
+            '<span class="user-usage-label"><i class="ti ti-calendar-time"></i> Days remaining</span>' +
+            '<strong class="user-expiry-value">'+esc(expiryDisplay)+'</strong>' +
+          '</section>' +
+        '</div>' +
         '<div class="user-card-inbounds">'+inboundBadges+'</div>' +
-        '<div class="user-subscription-row"><i class="ti ti-link"></i><code>'+safeSubUrl+'</code></div>' +
         '<div class="user-card-actions">' +
           '<div class="user-action-group" aria-label="Subscription actions">' +
             '<button class="btn btn-sm btn-g btn-icon" onclick="openUserSubscription('+safeSubUrlJs+')" title="Open subscription page" aria-label="Open subscription page"><i class="ti ti-external-link"></i></button>' +
