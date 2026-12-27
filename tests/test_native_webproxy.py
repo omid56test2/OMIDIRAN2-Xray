@@ -142,9 +142,9 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     hashlib.sha256(reverse[:32] + backend_secret).digest(),
                     reverse[32:48],
                 )
-                response_nonce = bytearray(os.urandom(64))
-                response_wire = bytes(response_nonce[:56]) + outbound.update(bytes(response_nonce))[56:64]
-                writer.write(response_wire + outbound.update(telegram_payload))
+                # Telegram's response stream continues directly with encrypted
+                # application bytes; it does not send a second 64-byte client HELLO.
+                writer.write(outbound.update(telegram_payload))
                 await writer.drain()
                 received.set()
                 await asyncio.sleep(0.1)
@@ -191,8 +191,7 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 if frame_type == relay.FRAME_DATA and stream_id == 1:
                     decoded_downlink.append(client_downlink.update(payload))
         decoded_response = b"".join(decoded_downlink)
-        self.assertGreaterEqual(len(decoded_response), 64 + len(telegram_payload))
-        self.assertTrue(decoded_response.endswith(telegram_payload))
+        self.assertEqual(decoded_response, telegram_payload)
 
         await session.shutdown("test_complete")
         server.close()
