@@ -1366,7 +1366,7 @@ async def subscription_single(uuid: str, request: Request):
     # VPN clients continue below to receive the Base64 subscription payload.
     if is_browser_request(request):
         from public_page import get_public_page_html
-        return HTMLResponse(content=get_public_page_html(uuid))
+        return HTMLResponse(content=get_public_page_html(uuid, "sub"))
 
     content = base64.b64encode("\n".join(lines).encode()).decode()
     return Response(
