@@ -11,7 +11,7 @@ import aiofiles
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from collections import deque, defaultdict
 from pathlib import Path
 
@@ -201,12 +201,17 @@ async def lifespan(app: FastAPI):
         async with INBOUNDS_LOCK:
             async with LINKS_LOCK:
                 builtin_changed = ensure_builtin_inbounds(INBOUNDS, LINKS)
+            builtin_changed = ensure_telegram_webproxy_inbound(INBOUNDS) or builtin_changed
     if builtin_changed:
         await save_state()
 
     # Keep the built-in VIP account provisioned with the complete four-protocol
     # set before Xray starts, using one shared Xray Client ID across all profiles.
     await ensure_default_user_profiles()
+    # The container starts the app before the relay processes; publish the
+    # persisted user profile secrets now so MTProxy/tproxy-server load them.
+    if webproxy_runtime_configured():
+        await sync_webproxy_profile_file(reload_runtime=False)
 
     # Start Xray only in deployments that explicitly enable the migration.
     # The manager binds both its WS ingress and management API to loopback.
@@ -366,7 +371,7 @@ async def verify_persistence() -> None:
     )
 
 async def load_state():
-    global LINKS, AUTH, SUBS
+    global LINKS, AUTH, SUBS, WEBPROXY_ASSIGNMENTS
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         if not DATA_FILE.exists():
@@ -378,6 +383,9 @@ async def load_state():
         data = json.loads(raw)
 
         LINKS.update(data.get("links", {}))
+        saved_webproxy = data.get("webproxy_assignments", {})
+        if isinstance(saved_webproxy, dict):
+            WEBPROXY_ASSIGNMENTS.update({str(key): dict(value) for key, value in saved_webproxy.items() if isinstance(value, dict)})
         # Migrate protocol values from older panel builds.
         for _uid, _link in LINKS.items():
             _link["protocol"] = normalize_protocol(_link.get("protocol"))
@@ -421,10 +429,13 @@ async def save_state():
                 subs_snapshot = {k: dict(v) for k, v in SUBS.items()}
             async with INBOUNDS_LOCK:
                 inbounds_snapshot = {k: dict(v) for k, v in INBOUNDS.items()}
+            async with WEBPROXY_ASSIGNMENTS_LOCK:
+                webproxy_assignments_snapshot = {k: dict(v) for k, v in WEBPROXY_ASSIGNMENTS.items()}
 
             data = {
                 "links": links_snapshot,
                 "inbounds": inbounds_snapshot,
+                "webproxy_assignments": webproxy_assignments_snapshot,
                 "subs": subs_snapshot,
                 "username": AUTH["username"],
                 "password_hash": AUTH["password_hash"],
@@ -470,6 +481,271 @@ async def _autosave_loop() -> None:
     while True:
         await asyncio.sleep(PERSISTENCE_INTERVAL)
         await save_state()
+
+
+
+def _env_truthy(name: str, default: str = "0") -> bool:
+    return os.environ.get(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def webproxy_public_hostname() -> str:
+    host = os.environ.get("WEBPROXY_PUBLIC_HOSTNAME", "").strip().lower()
+    if not host or len(host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host):
+        return ""
+    labels = host.split(".")
+    if len(labels) < 2 or any(
+        not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+        or not re.fullmatch(r"[a-z0-9-]+", label)
+        for label in labels
+    ):
+        return ""
+    return host
+
+
+def webproxy_runtime_configured() -> bool:
+    return _env_truthy("WEBPROXY_ENABLED") and bool(webproxy_public_hostname())
+
+
+def ensure_telegram_webproxy_inbound(inbounds: dict[str, dict]) -> bool:
+    """Create the fifth system-managed service record without exposing it to Xray."""
+    previous = inbounds.get(WEBPROXY_INBOUND_ID, {})
+    record = dict(previous)
+    record.update({
+        "id": WEBPROXY_INBOUND_ID,
+        "remark": "Telegram Web Proxy",
+        "protocol": "telegram-webproxy",
+        "family": "telegram",
+        "transport": "websocket",
+        "security": "tls",
+        "port": 443,
+        "internal_port": int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080),
+        "domain": webproxy_public_hostname(),
+        "bridge_url": f"https://{webproxy_public_hostname()}/" if webproxy_public_hostname() else "",
+        "source": "builtin",
+        "readonly": True,
+        "managed_by_system": True,
+        "runtime_mode": "telegram-tproxy-server",
+        "listener_scope": "shared-https-ingress",
+        "created_at": previous.get("created_at") or datetime.now().astimezone().isoformat(),
+        "updated_at": previous.get("updated_at") or datetime.now().astimezone().isoformat(),
+    })
+    record.setdefault("enabled", True)
+    changed = record != previous
+    if changed:
+        inbounds[WEBPROXY_INBOUND_ID] = record
+    return changed
+
+
+def _webproxy_profiles_path() -> Path:
+    return DATA_DIR / "webproxy" / "profiles.json"
+
+
+def _write_webproxy_profiles_sync(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    content = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    fd = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        try:
+            directory_fd = os.open(str(path.parent), os.O_DIRECTORY)
+        except (AttributeError, OSError):
+            directory_fd = None
+        if directory_fd is not None:
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    finally:
+        if temporary.exists():
+            temporary.unlink(missing_ok=True)
+
+
+def _request_webproxy_supervisor_reload_sync(timeout: float = 40.0) -> None:
+    """Ask the container supervisor to rotate only the relay and MTProxy children."""
+    root = DATA_DIR / "webproxy"
+    pid_path = root / "supervisor.pid"
+    request_path = root / "reload.request"
+    status_path = root / "reload.status"
+    if not pid_path.exists():
+        raise RuntimeError("Telegram WEB Proxy supervisor is not running in this container.")
+    try:
+        supervisor_pid = int(pid_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Telegram WEB Proxy supervisor PID is unavailable.") from exc
+    if supervisor_pid <= 1 or not Path(f"/proc/{supervisor_pid}/cmdline").exists():
+        raise RuntimeError("Telegram WEB Proxy supervisor process is not available.")
+    try:
+        command_line = Path(f"/proc/{supervisor_pid}/cmdline").read_bytes()
+    except OSError as exc:
+        raise RuntimeError("Could not verify Telegram WEB Proxy supervisor.") from exc
+    if b"run-container.sh" not in command_line:
+        raise RuntimeError("The recorded supervisor PID does not match the WEB Proxy container entrypoint.")
+
+    request_id = secrets.token_hex(16)
+    _write_webproxy_profiles_sync(request_path, {"request_id": request_id})
+    try:
+        os.kill(supervisor_pid, signal.SIGUSR1)
+    except OSError as exc:
+        raise RuntimeError("Could not signal the Telegram WEB Proxy supervisor.") from exc
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            status = status_path.read_text(encoding="utf-8").strip().split()
+        except OSError:
+            status = []
+        if len(status) >= 2 and status[0] == request_id:
+            if status[1] == "ok":
+                return
+            raise RuntimeError(f"Telegram WEB Proxy reload failed ({status[1]}).")
+        time.sleep(0.2)
+    raise RuntimeError("Timed out while applying the Telegram WEB Proxy profile update.")
+
+
+async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
+    """Atomically publish private per-user secrets, then optionally hot-reload the relay."""
+    if not webproxy_runtime_configured():
+        return False
+
+    profile_path = _webproxy_profiles_path()
+    async with WEBPROXY_RUNTIME_LOCK:
+        try:
+            old_payload = json.loads(profile_path.read_text(encoding="utf-8")) if profile_path.exists() else {}
+        except (OSError, json.JSONDecodeError):
+            old_payload = {}
+        old_profiles = old_payload.get("profiles", []) if isinstance(old_payload, dict) else []
+        bootstrap = next(
+            (dict(item) for item in old_profiles
+             if isinstance(item, dict) and item.get("name") == "system-bootstrap"),
+            None,
+        )
+        if bootstrap is None:
+            bootstrap = {
+                "name": "system-bootstrap",
+                "secret": secrets.token_hex(16),
+                "backend": f"127.0.0.1:{int(os.environ.get('WEBPROXY_BACKEND_PORT', '2398') or 2398)}",
+                "carrier_mode": os.environ.get("WEBPROXY_CARRIER_MODE", "websocket"),
+            }
+
+        async with WEBPROXY_ASSIGNMENTS_LOCK:
+            assignments = {key: dict(value) for key, value in WEBPROXY_ASSIGNMENTS.items()}
+        async with INBOUNDS_LOCK:
+            service_enabled = bool((INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}).get("enabled", True))
+        async with LINKS_LOCK:
+            links = {key: dict(value) for key, value in LINKS.items()}
+
+        profiles = [bootstrap]
+        if service_enabled:
+            for user_id, assignment in sorted(assignments.items()):
+                user_links = [
+                    link for uid, link in links.items()
+                    if str(link.get("user_group_id") or uid) == str(user_id)
+                ]
+                if not user_links or not any(is_link_allowed(link) for link in user_links):
+                    continue
+                secret = str(assignment.get("secret") or "").strip().lower()
+                if not re.fullmatch(r"[0-9a-f]{32}", secret):
+                    continue
+                profile_name = "user-" + hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:20]
+                profiles.append({
+                    "name": profile_name,
+                    "secret": secret,
+                    "backend": f"127.0.0.1:{int(os.environ.get('WEBPROXY_BACKEND_PORT', '2398') or 2398)}",
+                    "carrier_mode": os.environ.get("WEBPROXY_CARRIER_MODE", "websocket"),
+                })
+
+        names = [str(item.get("name") or "") for item in profiles]
+        secrets_list = [str(item.get("secret") or "") for item in profiles]
+        if len(set(names)) != len(names) or len(set(secrets_list)) != len(secrets_list):
+            raise RuntimeError("Telegram WEB Proxy profile names and secrets must be unique.")
+        payload = {"profiles": profiles}
+        current_text = ""
+        try:
+            current_text = profile_path.read_text(encoding="utf-8")
+        except OSError:
+            pass
+        desired_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+        changed = current_text != desired_text
+        if changed:
+            await asyncio.to_thread(_write_webproxy_profiles_sync, profile_path, payload)
+            if reload_runtime:
+                await asyncio.to_thread(_request_webproxy_supervisor_reload_sync)
+        return True
+
+
+async def webproxy_runtime_ready() -> bool:
+    if not webproxy_runtime_configured() or http_client is None:
+        return False
+    admin_port = int(os.environ.get("WEBPROXY_ADMIN_PORT", "8081") or 8081)
+    try:
+        response = await http_client.get(f"http://127.0.0.1:{admin_port}/readyz", timeout=2.0)
+        return response.status_code == 200
+    except Exception:
+        return False
+
+
+async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
+    user_id = str(user_id or "").strip()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="Invalid User ID.")
+    async with LINKS_LOCK:
+        user_links = [
+            dict(link) for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ]
+    if not user_links:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if assigned:
+        async with INBOUNDS_LOCK:
+            inbound = dict(INBOUNDS.get(WEBPROXY_INBOUND_ID) or {})
+        if not inbound or not bool(inbound.get("enabled", True)):
+            raise HTTPException(status_code=409, detail="Telegram Web Proxy Inbound is disabled.")
+        if not webproxy_runtime_configured() or not await webproxy_runtime_ready():
+            raise HTTPException(status_code=503, detail="Telegram Web Proxy relay is not configured or ready.")
+    async with WEBPROXY_RUNTIME_LOCK:
+        async with WEBPROXY_ASSIGNMENTS_LOCK:
+            previous = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
+            if assigned:
+                if not previous.get("secret"):
+                    previous = {
+                        "secret": secrets.token_hex(16),
+                        "label": str(user_links[0].get("label") or "User")[:60],
+                        "assigned_at": datetime.now().astimezone().isoformat(),
+                    }
+                WEBPROXY_ASSIGNMENTS[user_id] = previous
+            else:
+                WEBPROXY_ASSIGNMENTS.pop(user_id, None)
+        await save_state()
+        try:
+            # This call also waits for the relay/MTProxy children to acknowledge
+            # that the new secret set has been loaded.
+            await sync_webproxy_profile_file(reload_runtime=True)
+        except Exception as exc:
+            async with WEBPROXY_ASSIGNMENTS_LOCK:
+                if previous:
+                    WEBPROXY_ASSIGNMENTS[user_id] = previous
+                elif assigned:
+                    WEBPROXY_ASSIGNMENTS.pop(user_id, None)
+                else:
+                    WEBPROXY_ASSIGNMENTS[user_id] = previous
+            await save_state()
+            try:
+                await sync_webproxy_profile_file(reload_runtime=True)
+            except Exception:
+                logger.exception("Could not restore Telegram WEB Proxy profiles after a failed update.")
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def build_webproxy_link(hostname: str, secret: str) -> str:
+    query = urlencode({"server": hostname, "secret": secret})
+    return f"https://t.me/webproxy?{query}"
 
 
 async def _sync_xray_link(uid: str) -> None:
@@ -579,6 +855,10 @@ LINKS_LOCK = asyncio.Lock()
 INBOUNDS: dict[str, dict] = {}
 INBOUNDS_LOCK = asyncio.Lock()
 INBOUND_ASSIGN_LOCK = asyncio.Lock()
+WEBPROXY_INBOUND_ID = "builtin-telegram-webproxy"
+WEBPROXY_ASSIGNMENTS: dict[str, dict] = {}
+WEBPROXY_ASSIGNMENTS_LOCK = asyncio.Lock()
+WEBPROXY_RUNTIME_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
