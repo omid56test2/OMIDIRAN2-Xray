@@ -2254,7 +2254,6 @@ async def create_link(request: Request, _=Depends(require_auth)):
             sub_token=sub_token,
             inbound_id=inbound_id,
             user_group_id=generate_uuid(),
-            custom_uid=custom_uid,
             client_uuid=client_uuid,
         )
     except ValueError as exc:
