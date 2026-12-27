@@ -4,8 +4,10 @@ from __future__ import annotations
 import base64
 import json
 import re
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import HTTPException
@@ -51,6 +53,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.original_inbounds = dict(main.INBOUNDS)
         self.original_subs = dict(main.SUBS)
         self.original_webproxy_assignments = dict(main.WEBPROXY_ASSIGNMENTS)
+        self.original_webproxy_runtime_dirty = main.WEBPROXY_RUNTIME_DIRTY
         self.original_manager = main.XRAY_MANAGER
         self.original_connections = dict(main.connections)
 
@@ -59,6 +62,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.connections.clear()
         main.SUBS.clear()
         main.WEBPROXY_ASSIGNMENTS.clear()
+        main.WEBPROXY_RUNTIME_DIRTY = False
         main.XRAY_MANAGER = None
         ensure_builtin_inbounds(main.INBOUNDS, main.LINKS)
         main.ensure_telegram_webproxy_inbound(main.INBOUNDS)
@@ -83,6 +87,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.SUBS.update(self.original_subs)
         main.WEBPROXY_ASSIGNMENTS.clear()
         main.WEBPROXY_ASSIGNMENTS.update(self.original_webproxy_assignments)
+        main.WEBPROXY_RUNTIME_DIRTY = self.original_webproxy_runtime_dirty
         main.XRAY_MANAGER = self.original_manager
         main.connections.clear()
         main.connections.update(self.original_connections)
@@ -141,6 +146,154 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         await main._set_user_webproxy_assignment(user_id, False)
         self.assertNotIn(user_id, main.WEBPROXY_ASSIGNMENTS)
         sync_profiles.assert_awaited_with(reload_runtime=True)
+
+    async def test_webproxy_assignment_rolls_back_on_reload_failure_and_can_be_retried(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "WEB Proxy rollback user",
+        }))
+        user_id = created["user_id"]
+
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
+            patch(
+                "main.sync_webproxy_profile_file",
+                new=AsyncMock(side_effect=[RuntimeError("simulated relay reload failure"), None]),
+            ) as sync_profiles,
+        ):
+            with self.assertRaises(HTTPException) as failed:
+                await main._set_user_webproxy_assignment(user_id, True)
+            self.assertEqual(failed.exception.status_code, 503)
+            self.assertNotIn(user_id, main.WEBPROXY_ASSIGNMENTS)
+            self.assertEqual(sync_profiles.await_count, 2)
+
+            # A subsequent save must create a fresh assignment instead of
+            # silently treating the failed first save as already complete.
+            await main._set_user_webproxy_assignment(user_id, True)
+
+        self.assertIn(user_id, main.WEBPROXY_ASSIGNMENTS)
+
+    async def test_webproxy_removal_restores_existing_assignment_after_reload_failure(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "WEB Proxy removal rollback user",
+        }))
+        user_id = created["user_id"]
+        original = {
+            "secret": "0123456789abcdef0123456789abcdef",
+            "label": "Existing user",
+            "assigned_at": "2026-12-27T12:00:00+00:00",
+        }
+        main.WEBPROXY_ASSIGNMENTS[user_id] = dict(original)
+
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch(
+                "main.sync_webproxy_profile_file",
+                new=AsyncMock(side_effect=[RuntimeError("simulated relay reload failure"), None]),
+            ) as sync_profiles,
+        ):
+            with self.assertRaises(HTTPException):
+                await main._set_user_webproxy_assignment(user_id, False)
+
+        self.assertEqual(main.WEBPROXY_ASSIGNMENTS[user_id], original)
+        self.assertEqual(sync_profiles.await_count, 2)
+
+    async def test_create_user_with_webproxy_is_one_operation_and_returns_assigned_user(self):
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
+            patch("main.sync_webproxy_profile_file", new=AsyncMock(return_value=True)) as sync_profiles,
+        ):
+            created = await main.create_user(make_request({
+                "inbound_ids": ["builtin-vless-ws", "builtin-vmess-ws"],
+                "webproxy_enabled": True,
+                "email": "Create with Telegram Web Proxy",
+            }))
+
+        user_id = created["user_id"]
+        self.assertIn(user_id, main.WEBPROXY_ASSIGNMENTS)
+        self.assertEqual(created["profile_count"], 2)
+        self.assertEqual(
+            {
+                uid for uid, link in main.LINKS.items()
+                if str(link.get("user_group_id") or uid) == user_id
+            },
+            {profile["uuid"] for profile in created["profiles"]},
+        )
+        sync_profiles.assert_awaited_once_with(reload_runtime=True)
+
+    async def test_failed_create_with_webproxy_leaves_no_user_or_orphan_assignment(self):
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
+            patch(
+                "main.sync_webproxy_profile_file",
+                new=AsyncMock(side_effect=[RuntimeError("simulated relay reload failure"), None]),
+            ),
+        ):
+            with self.assertRaises(HTTPException) as failed:
+                await main.create_user(make_request({
+                    "inbound_ids": ["builtin-vless-ws"],
+                    "webproxy_enabled": True,
+                    "email": "Create must roll back completely",
+                }))
+
+        self.assertEqual(failed.exception.status_code, 503)
+        self.assertFalse(main.WEBPROXY_ASSIGNMENTS)
+        self.assertFalse(main.LINKS)
+
+    async def test_update_user_accepts_webproxy_selection_in_the_same_patch(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "Edit with Telegram Web Proxy",
+        }))
+        user_id = created["user_id"]
+
+        with (
+            patch("main.webproxy_runtime_configured", return_value=True),
+            patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
+            patch("main.sync_webproxy_profile_file", new=AsyncMock(return_value=True)) as sync_profiles,
+        ):
+            await main.update_user(
+                user_id,
+                make_request({"label": "Edited and assigned", "webproxy_enabled": True}, method="PATCH"),
+                None,
+            )
+
+        self.assertIn(user_id, main.WEBPROXY_ASSIGNMENTS)
+        self.assertTrue(all(
+            link["label"] == "Edited and assigned"
+            for uid, link in main.LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ))
+        sync_profiles.assert_awaited_once_with(reload_runtime=True)
+
+    async def test_failed_runtime_reload_is_retried_even_when_profiles_file_is_unchanged(self):
+        original_data_dir = main.DATA_DIR
+        with tempfile.TemporaryDirectory() as temporary:
+            main.DATA_DIR = Path(temporary)
+            with (
+                patch("main.webproxy_runtime_configured", return_value=True),
+                patch(
+                    "main._request_webproxy_supervisor_reload_sync",
+                    side_effect=RuntimeError("first reload fails"),
+                ) as reload_runtime,
+            ):
+                with self.assertRaises(RuntimeError):
+                    await main.sync_webproxy_profile_file(reload_runtime=True)
+                self.assertTrue(main.WEBPROXY_RUNTIME_DIRTY)
+                self.assertTrue(main._webproxy_profiles_path().exists())
+
+                # profiles.json already contains the desired JSON. The dirty
+                # flag must still make the next call send a real reload request.
+                reload_runtime.side_effect = None
+                await main.sync_webproxy_profile_file(reload_runtime=True)
+
+                self.assertEqual(reload_runtime.call_count, 2)
+                self.assertFalse(main.WEBPROXY_RUNTIME_DIRTY)
+        main.DATA_DIR = original_data_dir
 
     async def test_webproxy_link_generation_uses_hostname_and_secret_only(self):
         secret = "0123456789abcdef0123456789abcdef"
