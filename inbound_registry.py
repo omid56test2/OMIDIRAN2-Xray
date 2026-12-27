@@ -33,6 +33,38 @@ FINGERPRINTS = (
 )
 DEFAULT_FINGERPRINT = "chrome"
 
+BUILTIN_INBOUND_SPECS = (
+    {
+        "id": "builtin-vless-ws",
+        "remark": "VLESS · WebSocket",
+        "protocol": "vless-ws",
+        "path_template": "/ws/{UUID}",
+    },
+    {
+        "id": "builtin-vmess-ws",
+        "remark": "VMess · WebSocket",
+        "protocol": "vmess-ws",
+        "path_template": "/vmess/{UUID}",
+    },
+    {
+        "id": "builtin-trojan-ws",
+        "remark": "Trojan · WebSocket",
+        "protocol": "trojan-ws",
+        "path_template": "/trojan/{UUID}",
+    },
+    {
+        "id": "builtin-shadowsocks-ws",
+        "remark": "Shadowsocks · WebSocket",
+        "protocol": "shadowsocks-ws",
+        "path_template": "/ws/shadowsocks/{UUID}",
+    },
+)
+BUILTIN_INBOUND_IDS = tuple(item["id"] for item in BUILTIN_INBOUND_SPECS)
+BUILTIN_INBOUND_BY_PROTOCOL = {
+    item["protocol"]: item["id"] for item in BUILTIN_INBOUND_SPECS
+}
+
+
 
 def normalize_protocol(value: Any) -> str:
     """Return a known protocol key; unknown legacy values fall back safely."""
@@ -57,6 +89,89 @@ def protocol_parts(protocol: Any) -> tuple[str, str, str]:
     if suffix.startswith("xhttp-"):
         return family, "xhttp", suffix.removeprefix("xhttp-")
     return "vless", "ws", ""
+
+
+def ensure_builtin_inbounds(
+    inbounds: dict[str, dict[str, Any]],
+    links: dict[str, dict[str, Any]],
+) -> bool:
+    """Create the four immutable WebSocket profiles and migrate compatible links.
+
+    Existing protocol credentials, quotas, expiry values, subscription tokens and
+    traffic counters are left untouched. Only their inbound association and the
+    new logical-user metadata are normalized.
+    """
+    changed = False
+    now = datetime.now().astimezone().isoformat()
+
+    for spec in BUILTIN_INBOUND_SPECS:
+        inbound_id = spec["id"]
+        protocol = spec["protocol"]
+        family, transport, mode = protocol_parts(protocol)
+        previous = inbounds.get(inbound_id, {})
+        record = dict(previous)
+        record.update({
+            "id": inbound_id,
+            "remark": spec["remark"],
+            "protocol": protocol,
+            "family": family,
+            "transport": transport,
+            "mode": mode or None,
+            "security": "tls",
+            "port": DEFAULT_PORT,
+            "fingerprint": DEFAULT_FINGERPRINT,
+            "alpn": "http/1.1",
+            "enabled": True,
+            "source": "builtin",
+            "readonly": True,
+            "managed_by_system": True,
+            "runtime_mode": "xray-core",
+            "listener_scope": "shared-ingress",
+            "path_template": spec["path_template"],
+            "created_at": previous.get("created_at") or now,
+            "updated_at": previous.get("updated_at") or now,
+        })
+        if family == "shadowsocks":
+            record["ss_method"] = DEFAULT_SHADOWSOCKS_METHOD
+            record["ss_master_password"] = (
+                previous.get("ss_master_password") or secrets.token_urlsafe(32)
+            )
+        else:
+            record.pop("ss_method", None)
+            record.pop("ss_master_password", None)
+        if record != previous:
+            inbounds[inbound_id] = record
+            changed = True
+
+    # One logical user may own several protocol profiles. Old users become
+    # one-profile logical users without changing their public credentials.
+    for uid, link in links.items():
+        if not isinstance(link, dict):
+            continue
+        if not link.get("user_group_id"):
+            link["user_group_id"] = str(uid)
+            changed = True
+        if "custom_uid" not in link:
+            link["custom_uid"] = ""
+            changed = True
+
+        protocol = normalize_protocol(link.get("protocol"))
+        builtin_id = BUILTIN_INBOUND_BY_PROTOCOL.get(protocol)
+        if builtin_id and link.get("inbound_id") != builtin_id:
+            link["inbound_id"] = builtin_id
+            changed = True
+
+    # Remove obsolete editable WS profiles after links have been moved to the
+    # four system-managed profiles. Keep legacy XHTTP records readable.
+    for inbound_id, inbound in list(inbounds.items()):
+        if inbound_id in BUILTIN_INBOUND_IDS:
+            continue
+        protocol = normalize_protocol(inbound.get("protocol"))
+        if protocol in BUILTIN_INBOUND_BY_PROTOCOL:
+            inbounds.pop(inbound_id, None)
+            changed = True
+
+    return changed
 
 
 def safe_port(value: Any) -> int:
@@ -225,8 +340,18 @@ def public_inbound(inbound: dict[str, Any], users: list[dict[str, Any]] | None =
     # Never expose the internal Shadowsocks inbound master credential.
     result.pop("ss_master_password", None)
     linked_users = users or []
-    result["users_count"] = len(linked_users)
-    result["active_users"] = sum(1 for user in linked_users if user.get("is_allowed", user.get("active", True)))
+    logical_users = {
+        str(user.get("user_group_id") or user.get("user_id") or user.get("uuid") or index)
+        for index, user in enumerate(linked_users)
+    }
+    active_logical_users = {
+        str(user.get("user_group_id") or user.get("user_id") or user.get("uuid") or index)
+        for index, user in enumerate(linked_users)
+        if user.get("is_allowed", user.get("active", True))
+    }
+    result["users_count"] = len(logical_users)
+    result["active_users"] = len(active_logical_users)
+    result["readonly"] = bool(inbound.get("readonly") or inbound.get("source") == "builtin")
     result["runtime_note"] = (
         "Uses a private Xray Core WebSocket listener behind the shared public ingress. "
         "HTTPUpgrade and Telegram WEB are separate pending features."
