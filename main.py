@@ -2325,7 +2325,10 @@ async def native_twp_websocket(ws: WebSocket):
         active_ips = {
             str(item.get("ip") or "")
             for item in connections.values()
-            if str(item.get("uuid") or "") in profile_ids and item.get("ip")
+            if (
+                str(item.get("user_id") or "") == session.user_id
+                or str(item.get("uuid") or "") in profile_ids
+            ) and item.get("ip")
         }
         ip_limit_exceeded = (
             ip_limit > 0 and connection_ip not in active_ips and len(active_ips) >= ip_limit
