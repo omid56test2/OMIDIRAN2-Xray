@@ -1,0 +1,95 @@
+name: Telegram WEB Proxy relay validation
+
+on:
+  push:
+    branches:
+      - local-preview/user-manager
+    paths:
+      - Dockerfile
+      - scripts/run-container.sh
+      - webproxy/**
+      - tests/**
+      - main.py
+      - pages.py
+      - inbound_registry.py
+      - .github/workflows/webproxy-container.yml
+  pull_request:
+    branches:
+      - local-preview/user-manager
+    paths:
+      - Dockerfile
+      - scripts/run-container.sh
+      - webproxy/**
+      - tests/**
+      - main.py
+      - pages.py
+      - inbound_registry.py
+      - .github/workflows/webproxy-container.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webproxy-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install application dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Compile Python sources
+        run: python -m compileall -q .
+
+      - name: Run application and WEB relay tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build the multi-service container image
+        run: >-
+          docker build --pull --platform linux/amd64
+          --label org.opencontainers.image.source=https://github.com/omid56test2/OMIDIRAN2-Xray
+          --tag omidiran2-xray:webproxy-ci .
+
+      - name: Smoke test unchanged default panel startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() { docker rm -f omid-webproxy-default-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          docker run -d --name omid-webproxy-default-smoke \
+            -p 127.0.0.1:18080:8000 omidiran2-xray:webproxy-ci
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            response=$(curl --fail --silent --show-error http://127.0.0.1:18080/health 2>/dev/null || true)
+            if [[ "${response}" == *'"xray":"running"'* ]]; then
+              ready=1
+              break
+            fi
+            running=$(docker inspect -f '{{.State.Running}}' omid-webproxy-default-smoke 2>/dev/null || echo false)
+            if [[ "${running}" != "true" ]]; then
+              docker logs omid-webproxy-default-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [[ "${ready}" != "1" ]]; then
+            docker logs omid-webproxy-default-smoke || true
+            echo "Panel did not report healthy Xray through the default entrypoint."
+            exit 1
+          fi
