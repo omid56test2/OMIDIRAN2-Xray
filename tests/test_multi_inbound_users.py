@@ -249,6 +249,49 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(line.startswith("vmess://") for line in lines))
         self.assertTrue(any(line.startswith("trojan://") for line in lines))
 
+    async def test_shared_user_public_page_uses_original_branded_subscription_ui(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Branded subscription user",
+            "sub_token": "OMID-PUBLIC",
+            "limit_value": 1,
+            "limit_unit": "GB",
+        }))
+        browser = make_request(method="GET")
+        browser.scope["headers"].extend([
+            (b"user-agent", b"Mozilla/5.0 Chrome/120.0"),
+            (b"accept", b"text/html,application/xhtml+xml"),
+        ])
+
+        response = await main.subscription_single("OMID-PUBLIC", browser)
+        html = response.body.decode("utf-8")
+        self.assertIn("OMID Network", html)
+        self.assertIn('id="tab-configs"', html)
+        self.assertIn('const SUB_PATH = "sub";', html)
+        self.assertIn('/api/public/sub/OMID-PUBLIC', html)
+        self.assertNotIn("This subscription contains", html)
+
+    async def test_shared_user_public_data_uses_aggregate_quota_and_all_profiles(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Public data user",
+            "sub_token": "OMID-DATA",
+            "limit_value": 1,
+            "limit_unit": "GB",
+        }))
+        first_id, second_id = [profile["uuid"] for profile in created["profiles"]]
+        main.LINKS[first_id]["used_bytes"] = 120 * 1024 ** 2
+        main.LINKS[second_id]["used_bytes"] = 80 * 1024 ** 2
+
+        data = await main.public_sub_data("OMID-DATA", make_request(method="GET"))
+        self.assertTrue(data["shared_user"])
+        self.assertEqual(data["name"], "Public data user")
+        self.assertEqual(data["used_bytes"], 200 * 1024 ** 2)
+        self.assertEqual(data["limit_bytes"], 1024 ** 3)
+        self.assertEqual(len(data["links"]), 2)
+        self.assertEqual({link["uuid"] for link in data["links"]}, {first_id, second_id})
+        self.assertTrue(data["sub_url"].endswith("/sub/OMID-DATA"))
+
     async def test_user_quota_and_ip_limit_are_aggregated_across_profiles(self):
         created = await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
