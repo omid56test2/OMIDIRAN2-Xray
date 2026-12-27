@@ -58,6 +58,16 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("resetUserUsage", DASHBOARD_HTML)
         self.assertIn("deleteUserGroup", DASHBOARD_HTML)
         self.assertIn("openEditUser", DASHBOARD_HTML)
+        action_order = [
+            DASHBOARD_HTML.index("copyUserSubscription('+safeSubUrlJs+')"),
+            DASHBOARD_HTML.index("showUserSubscriptionQR('+safeSubUrlJs+','+safeLabelJs+')"),
+            DASHBOARD_HTML.index("openUserSubscription('+safeSubUrlJs+')"),
+            DASHBOARD_HTML.index("toggleUserActive('"),
+            DASHBOARD_HTML.index("openEditUser('"),
+            DASHBOARD_HTML.index("resetUserUsage('"),
+            DASHBOARD_HTML.index("deleteUserGroup('"),
+        ]
+        self.assertEqual(action_order, sorted(action_order))
         self.assertNotIn("openEditLink(", DASHBOARD_HTML)
         self.assertNotIn("toggleActive(", DASHBOARD_HTML)
         self.assertNotIn("resetUsage(", DASHBOARD_HTML)
