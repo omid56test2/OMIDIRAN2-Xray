@@ -2017,6 +2017,26 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
         link = LINKS[uid]
         old_sub = link.get("sub_id")
         label = link.get("label")
+        # Protocol/transport and listener-level TLS options belong to the
+        # selected inbound. Users may only change their own quotas and limits.
+        if link.get("inbound_id"):
+            if "protocol" in body and normalize_protocol(body.get("protocol")) != normalize_protocol(link.get("protocol")):
+                raise HTTPException(status_code=400, detail="Change protocol / transport from the Inbound editor.")
+            if "port" in body:
+                try:
+                    requested_port = int(body.get("port") or DEFAULT_PORT)
+                except (TypeError, ValueError):
+                    requested_port = DEFAULT_PORT
+                if requested_port != int(link.get("port") or DEFAULT_PORT):
+                    raise HTTPException(status_code=400, detail="Change the public port from the Inbound editor.")
+            if "fingerprint" in body:
+                requested_fp = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+                if requested_fp != str(link.get("fingerprint") or DEFAULT_FINGERPRINT):
+                    raise HTTPException(status_code=400, detail="Change the fingerprint from the Inbound editor.")
+            if "alpn" in body:
+                requested_alpn = str(body.get("alpn") or "").strip()[:100]
+                if requested_alpn != str(link.get("alpn") or ""):
+                    raise HTTPException(status_code=400, detail="Change ALPN from the Inbound editor.")
         if "active" in body:
             link["active"] = bool(body["active"])
             log_activity("link", f'Config "{label}" {"enabled" if link["active"] else "disabled"}', "ok" if link["active"] else "warn")
