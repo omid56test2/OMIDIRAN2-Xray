@@ -6,7 +6,7 @@ import json
 import re
 import unittest
 from unittest.mock import AsyncMock, patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -398,9 +398,9 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         }))
         self.assertEqual(created["profiles"][0].get("custom_uid", ""), "")
 
-    async def test_shared_user_subscription_returns_every_active_protocol(self):
+    async def test_shared_user_subscription_returns_all_protocols_with_one_status_name(self):
         created = await main.create_user(make_request({
-            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "inbound_ids": list(BUILTIN_INBOUND_IDS),
             "email": "Subscription user",
             "sub_token": "OMID-MULTI",
             "limit_value": 1,
@@ -409,14 +409,56 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         profiles = created["profiles"]
         self.assertEqual({profile["sub_token"] for profile in profiles}, {"OMID-MULTI"})
         self.assertEqual(len({profile["sub_url"] for profile in profiles}), 1)
+        for profile, used in zip(profiles, (10, 20, 30, 40)):
+            main.LINKS[profile["uuid"]]["used_bytes"] = used
 
         response = await main.subscription_single("OMID-MULTI", make_request(method="GET"))
         import base64
         body = base64.b64decode(response.body).decode()
         lines = [line for line in body.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(any(line.startswith("vless://") for line in lines))
-        self.assertTrue(any(line.startswith("ss://") for line in lines))
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(
+            {line.split("://", 1)[0] for line in lines},
+            {"vless", "vmess", "trojan", "ss"},
+        )
+
+        remarks = []
+        for line in lines:
+            scheme, payload = line.split("://", 1)
+            if scheme == "vmess":
+                vmess_raw = base64.b64decode(payload).decode("utf-8")
+                remarks.append(json.loads(vmess_raw)["ps"])
+            else:
+                remarks.append(unquote(urlsplit(line).fragment))
+
+        status_remarks = [remark for remark in remarks if "📊" in remark]
+        self.assertEqual(len(status_remarks), 1)
+        self.assertEqual(
+            status_remarks[0],
+            "Subscription user | 📊100 B/1.00 GB | ⏳∞D",
+        )
+        self.assertEqual(
+            [remark for remark in remarks if "📊" not in remark],
+            ["Subscription user", "Subscription user", "Subscription user"],
+        )
+        self.assertTrue(all(not remark.startswith("OMID-") for remark in remarks))
+        self.assertTrue(all("💾" not in remark and "📅" not in remark for remark in remarks))
+
+    def test_build_vless_remark_uses_user_name_without_omid_prefix(self):
+        link = {
+            "label": "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃",
+            "used_bytes": 2048,
+            "limit_bytes": 0,
+            "expires_at": None,
+        }
+        self.assertEqual(
+            main.build_vless_remark(link),
+            "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃 | 📊2.0 KB/UNLIMITED | ⏳∞D",
+        )
+        self.assertEqual(
+            main.build_vless_remark(link, include_usage=False),
+            "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃",
+        )
 
     async def test_subscription_without_custom_token_uses_logical_user_id(self):
         created = await main.create_user(make_request({
