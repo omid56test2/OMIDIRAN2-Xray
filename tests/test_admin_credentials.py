@@ -82,6 +82,15 @@ class AdminCredentialChangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await main.is_valid_session(fresh_token))
         self.save_mock.assert_awaited_once()
 
+    async def test_password_only_legacy_endpoint_is_retired(self):
+        with self.assertRaises(HTTPException) as raised:
+            await main.api_change_password_legacy(
+                make_request({"current_password": "OldPassword123", "new_password": "WeakPassword"}),
+                "authenticated-session",
+            )
+        self.assertEqual(raised.exception.status_code, 410)
+        self.assertEqual(main.AUTH["password_hash"], main.hash_password("OldPassword123"))
+
     async def test_wrong_current_username_is_rejected(self):
         with self.assertRaises(HTTPException) as raised:
             await self._change(current_username="not-the-admin")
