@@ -1915,15 +1915,55 @@ async def set_link_active(uid: str, active: bool) -> dict | None:
     return LINKS[uid]
 
 async def update_link_field(uid: str, field: str, value) -> dict | None:
-    """Update one config field; shared by the Telegram bot."""
+    """Update a profile field while respecting fixed Inbounds and logical users."""
+    sync_profile_ids = [uid]
+    shared_fields = {
+        "label", "note", "custom_uid", "limit_bytes", "expires_at",
+        "ip_limit", "speed_limit_bytes", "sub_id",
+    }
+    locked_inbound_fields = {"protocol", "port", "fingerprint", "alpn"}
+
     async with LINKS_LOCK:
         if uid not in LINKS:
             return None
-        LINKS[uid][field] = value
+        link = LINKS[uid]
+        group_id = str(link.get("user_group_id") or uid)
+        if (
+            link.get("inbound_id") in BUILTIN_INBOUND_IDS
+            and field in locked_inbound_fields
+        ):
+            raise ValueError("This profile is attached to a fixed, read-only Inbound.")
+
+        if field == "custom_uid":
+            custom_uid = re.sub(
+                r"[\x00-\x1f\x7f]", "", str(value or "")
+            ).strip()[:64]
+            if custom_uid:
+                duplicate = any(
+                    str(other.get("custom_uid") or "").casefold() == custom_uid.casefold()
+                    and str(other.get("user_group_id") or other_id) != group_id
+                    for other_id, other in LINKS.items()
+                )
+                if duplicate:
+                    raise ValueError("This Custom UID is already assigned to another user.")
+            value = custom_uid
+
+        link[field] = value
+        profile_ids = [
+            profile_id for profile_id, profile in LINKS.items()
+            if str(profile.get("user_group_id") or profile_id) == group_id
+        ]
+        if field in shared_fields:
+            for profile_id in profile_ids:
+                if profile_id != uid:
+                    LINKS[profile_id][field] = value
+        sync_profile_ids = profile_ids or [uid]
         link = dict(LINKS[uid])
+
     log_activity("link", f'Config "{link.get("label", "?")}" updated: {field}', "info")
     await save_state()
-    await _sync_xray_link(uid)
+    for profile_id in sync_profile_ids:
+        await _sync_xray_link(profile_id)
     return link
 
 async def reset_link_usage(uid: str) -> dict | None:
