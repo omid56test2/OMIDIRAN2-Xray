@@ -453,7 +453,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(
             main.build_vless_remark(link),
-            "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃 | 📊2.0 KB/UNLIMITED | ⏳∞D",
+            "𝛰𝑀𝐼𝐷 𝐼𝑅𝐴𝑁 𝑉𝐼𝑃 | 📊2.0 KB/UNLIMITED | ⏳∞D",
         )
         self.assertEqual(
             main.build_vless_remark(link, include_usage=False),
