@@ -514,7 +514,7 @@ __DASHBOARD_CSS__
     <div class="modal-title"><i class="ti ti-edit"></i> Edit Configuration</div>
     <input type="hidden" id="el-uuid">
     <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
-    <div class="fg" style="margin-bottom:13px"><label>Custom UID / Client tag</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="e.g. telegram-12345-iran5090" style="width:100%"></div>
+    <div class="fg" style="margin-bottom:13px"><label>Custom UID / Xray statistics tag</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="e.g. telegram-12345-iran5090" style="width:100%"></div>
     <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
     <div class="form-row" style="margin-bottom:13px">
       <div class="fg" style="flex:1"><label>Quota (0 = Unlimited)</label><input class="fi" id="el-val" type="number" min="0" step="0.1" style="width:100%"></div>
@@ -755,9 +755,9 @@ __DASHBOARD_CSS__
             <input class="cp-input-full" id="nl-label" placeholder="Email / username (optional · auto-generated if empty)">
           </div>
           <div class="cp-mini-row">
-            <input class="cp-input-full" id="nl-custom-uid" placeholder="Custom UID / client tag · e.g. telegram-12345-iran5090" maxlength="64">
+            <input class="cp-input-full" id="nl-custom-uid" placeholder="Xray UID / stats tag · e.g. telegram-12345-iran5090" maxlength="64">
           </div>
-          <div class="cp-mini-hint">This text is added to the client profile name. The actual VLESS UUID, Trojan password or Shadowsocks password remains securely generated.</div>
+          <div class="cp-mini-hint">This is the UID shown in Xray statistics and the client profile name. It is not the protocol UUID or password; those credentials are generated separately.</div>
           <div class="cp-mini-row">
             <input class="cp-input-full" id="nl-note" placeholder="Note (optional)">
           </div>
@@ -1891,7 +1891,7 @@ async function loadLinks(){
             <div class="user-group-meta">
               <span class="cfg-sub-tag"><i class="ti ti-network"></i> ${profiles.length} Inbound profile${profiles.length===1?'':'s'}</span>
               <span class="cfg-sub-tag"><i class="ti ti-circle-check"></i> ${activeProfiles} active</span>
-              ${customUid?`<span class="cfg-sub-tag"><i class="ti ti-fingerprint"></i> UID: ${esc(customUid)}</span>`:''}
+              ${customUid?`<span class="cfg-sub-tag"><i class="ti ti-fingerprint"></i> Xray UID: ${esc(customUid)}</span>`:''}
               <span class="cfg-sub-tag"><i class="ti ti-calendar"></i> ${expiry?expChip(expiry,false):'Unlimited expiry'}</span>
             </div>
           </div>
