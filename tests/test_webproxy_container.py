@@ -179,6 +179,14 @@ class WebProxyContainerTests(unittest.TestCase):
         for private_port in ("8100", "8080", "8081", "2398", "8888"):
             self.assertNotIn(f"EXPOSE {private_port}", self.dockerfile)
 
+    def test_mtproxy_dropped_privilege_can_read_only_bootstrap_files(self):
+        # The daemon runs as nobody; the parent must be traversable and only
+        # its Telegram secret/routing files are handed to that account.
+        self.assertIn('chown nobody:nogroup "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
+        self.assertIn('chmod 711 "$WEBPROXY_DIR"', self.script)
+        self.assertIn('chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
+        self.assertIn('args=(/usr/local/bin/mtproto-proxy -u nobody', self.script)
+
     def test_gateway_hides_access_uris_and_preserves_websocket_upgrade(self):
         self.assertIn("access_log off;", self.script)
         self.assertIn("proxy_set_header Upgrade \\$http_upgrade;", self.script)
