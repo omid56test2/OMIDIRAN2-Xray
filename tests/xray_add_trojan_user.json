@@ -1,0 +1,17 @@
+{
+  "inbounds": [
+    {
+      "tag": "omid-trojan-smoke",
+      "protocol": "trojan",
+      "settings": {
+        "clients": [
+          {
+            "password": "omid-smoke-trojan-secret",
+            "email": "omid-smoke-trojan",
+            "level": 0
+          }
+        ]
+      }
+    }
+  ]
+}
