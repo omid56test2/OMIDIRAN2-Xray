@@ -71,7 +71,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn('id="el-client-uuid"', DASHBOARD_HTML)
         self.assertIn('Telegram-ID-IRAN5090', DASHBOARD_HTML)
         self.assertIn('1–30 UTF-8 bytes', DASHBOARD_HTML)
-        self.assertIn('inbound_ids,email:label,client_uuid,limit_value:val||0', DASHBOARD_HTML)
+        self.assertIn('inbound_ids,webproxy_enabled,email:label,client_uuid,limit_value:val||0', DASHBOARD_HTML)
         self.assertNotIn('Xray Stats Tag', DASHBOARD_HTML)
         self.assertNotIn('nl-custom-uid', DASHBOARD_HTML)
         self.assertNotIn('el-custom-uid', DASHBOARD_HTML)
