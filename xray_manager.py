@@ -174,7 +174,7 @@ class XrayManager:
         # Keep the same StatsService identity in startup config, HandlerService
         # add/remove, and reconciliation. The shared UID intentionally groups
         # the logical user's profiles across their different Inbound tags.
-        return str(link.get("custom_uid") or XrayManager._email(uid)).strip()[:64]
+        return XrayManager._email(uid)
 
     @staticmethod
     def _xray_user(uid: str, link: dict[str, Any], family: str) -> dict[str, Any]:
