@@ -56,6 +56,7 @@ class WebProxyContainerTests(unittest.TestCase):
     def test_webproxy_starts_by_default_and_can_be_explicitly_disabled(self):
         self.assertIn("WEBPROXY_ENABLED=1", self.dockerfile)
         self.assertIn('WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"', self.script)
+        self.assertIn('WEBPROXY_NATIVE_RELAY="${WEBPROXY_NATIVE_RELAY:-0}"', self.script)
         self.assertIn('if ! truthy "$WEBPROXY_ENABLED"; then', self.script)
         self.assertIn("exec python main.py", self.script)
         self.assertIn("python3 /app/scripts/detect-public-host.py", self.script)
@@ -261,12 +262,28 @@ class WebProxyContainerTests(unittest.TestCase):
     def test_dashboard_routes_bypass_restarting_webproxy_relay(self):
         self.assertIn("map \\$arg_bridge \\$webproxy_root_upstream", self.script)
         self.assertIn("default 127.0.0.1:$APP_PORT;", self.script)
-        self.assertIn("~.+ 127.0.0.1:$RELAY_PORT;", self.script)
+        self.assertIn('NATIVE_ROOT_UPSTREAM="$RELAY_PORT"', self.script)
+        self.assertIn('NATIVE_API_UPSTREAM="$RELAY_PORT"', self.script)
+        self.assertIn('NATIVE_ROOT_UPSTREAM="$APP_PORT"', self.script)
+        self.assertIn("~.+ 127.0.0.1:$NATIVE_ROOT_UPSTREAM;", self.script)
         self.assertIn("location = / {", self.script)
         self.assertIn("proxy_pass http://\\$webproxy_root_upstream;", self.script)
         self.assertIn("location ^~ /api/v1/ {", self.script)
         self.assertIn("location / {", self.script)
         self.assertIn("proxy_pass http://127.0.0.1:$APP_PORT;", self.script)
+
+    def test_native_mode_uses_one_fixed_backend_secret_without_starting_go_relay(self):
+        self.assertIn('BACKEND_SECRET_FILE="$WEBPROXY_DIR/backend-secret"', self.script)
+        self.assertIn('WEBPROXY_BACKEND_SECRET_FILE="$BACKEND_SECRET_FILE"', self.script)
+        self.assertIn('args+=(-S "$BACKEND_SECRET")', self.script)
+        self.assertIn('if truthy "$WEBPROXY_NATIVE_RELAY"; then', self.script)
+        self.assertIn('if ! truthy "$WEBPROXY_NATIVE_RELAY"; then', self.script)
+        self.assertIn('NATIVE_API_UPSTREAM="$APP_PORT"', self.script)
+        self.assertIn('WEBPROXY_NATIVE_RELAY', self.main)
+        self.assertIn('fastapi-native-mtproxy-bridge', self.main)
+        self.assertIn('native_twp.SessionRegistry', self.main)
+        self.assertIn('await _drop_native_webproxy_user(user_id, "webproxy_unassigned")', self.main)
+        self.assertIn('await registry.drop_user(user_id, "user_no_longer_authorized")', self.main)
 
     def test_profile_changes_reload_only_the_webproxy_children(self):
         self.assertIn('trap handle_reload USR1', self.script)
