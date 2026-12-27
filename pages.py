@@ -437,7 +437,7 @@ __DASHBOARD_CSS__
     </div>
     <div class="fg" style="margin-bottom:13px"><label>Expiry (days from now, 0 = unchanged/unlimited)</label><input class="fi" id="el-exp" type="number" min="0" step="1" style="width:100%"></div>
     <div class="fg" style="margin-bottom:13px"><label>Note</label><input class="fi" id="el-note" style="width:100%"></div>
-    <div class="form-row" style="margin-bottom:13px">
+    <div class="form-row" id="el-inbound-tuning" style="margin-bottom:13px">
       <div class="fg" style="flex:1"><label>Fingerprint (uTLS)</label>
         <select class="fs" id="el-fp" style="width:100%">
           <option value="chrome">chrome</option>
@@ -455,13 +455,14 @@ __DASHBOARD_CSS__
       <div class="fg" style="flex:1"><label>ALPN (blank = default)</label><input class="fi" id="el-alpn" placeholder="e.g. h2,http/1.1" style="width:100%"></div>
     </div>
     <div class="form-row" style="margin-bottom:16px">
-      <div class="fg" style="flex:1"><label>Connection Port</label><input class="fi" id="el-port" type="number" min="1" max="65535" style="width:100%"></div>
+      <div class="fg" id="el-port-wrap" style="flex:1"><label>Connection Port</label><input class="fi" id="el-port" type="number" min="1" max="65535" style="width:100%"></div>
       <div class="fg" style="flex:1"><label>IP Limit (0 = Unlimited)</label><input class="fi" id="el-iplimit" type="number" min="0" step="1" style="width:100%"></div>
     </div>
     <div class="form-row" style="margin-bottom:16px">
       <div class="fg" style="flex:1"><label>Speed Limit (0 = Unlimited)</label><input class="fi" id="el-speed" type="number" min="0" step="0.5" style="width:100%"></div>
       <div class="fg"><label>Unit</label><select class="fs" id="el-speed-unit"><option value="MBIT">Mbps</option><option value="KB">KB/s</option><option value="MB">MB/s</option></select></div>
     </div>
+    <div class="cl" id="el-inbound-lock-note" style="display:none"><i class="ti ti-lock"></i><span>Protocol, transport, TLS, public path, port, fingerprint and ALPN are fixed by the selected Inbound. Only user settings can be edited here.</span></div>
     <div class="cl"><i class="ti ti-info-circle"></i><span>Leave expiry at zero to keep the current expiry.</span></div>
     <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
       <button class="btn btn-o" onclick="closeModal('modal-edit-link')">Cancel</button>
@@ -1786,7 +1787,7 @@ async function loadLinks(){
             <button class="tog ${allowed?'on':''}" onclick="toggleActive('${l.uuid}',${!l.active})" title="Enable / disable profile"></button>
             <button class="btn btn-sm btn-amber btn-icon" onclick="openEditLink('${l.uuid}')" title="Edit profile limits"><i class="ti ti-edit"></i></button>
             <button class="btn btn-sm btn-g btn-icon" onclick="resetUsage('${l.uuid}')" title="Reset profile usage"><i class="ti ti-rotate"></i></button>
-            <button class="btn btn-sm btn-d btn-icon" onclick="deleteLink('${l.uuid}')" title="Remove this profile"><i class="ti ti-trash"></i></button>
+            <button class="btn btn-sm btn-d btn-icon" onclick="removeInboundFromUser('${esc(groupId)}','${esc(l.inbound_id)}')" title="Remove this Inbound from the user"><i class="ti ti-trash"></i></button>
           </div>
         </div>`;
       }).join('');
@@ -1869,6 +1870,17 @@ async function addInboundToUser(userId){
     await loadLinks();await loadInbounds();
   }catch(e){toast(e.message||'Could not add Inbound','err')}
 }
+async function removeInboundFromUser(userId,inboundId){
+  if(!inboundId){toast('Inbound profile is missing','err');return;}
+  if(!confirm('Remove this Inbound profile from the user?'))return;
+  try{
+    const r=await authF('/api/users/'+encodeURIComponent(userId)+'/inbounds/'+encodeURIComponent(inboundId),{method:'DELETE'});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Could not remove this Inbound');
+    toast('Inbound removed ✓','ok');
+    await loadLinks();await loadInbounds();
+  }catch(e){toast(e.message||'Could not remove this Inbound','err')}
+}
 async function deleteUserGroup(userId){
   if(!confirm('Delete this user and all of their Inbound profiles?'))return;
   try{
@@ -1894,10 +1906,14 @@ function openEditLink(uuid){
   document.getElementById('el-alpn').value=l.alpn||'';
   document.getElementById('el-port').value=l.port||443;
   const inboundManaged=!!l.inbound_id;
-  ['el-fp','el-alpn','el-port'].forEach(id=>{
-    const field=document.getElementById(id);
-    if(field)field.disabled=inboundManaged;
-  });
+  const modal=document.getElementById('modal-edit-link');
+  if(modal)modal.dataset.inboundManaged=inboundManaged?'1':'0';
+  const tuning=document.getElementById('el-inbound-tuning');
+  const portWrap=document.getElementById('el-port-wrap');
+  const lockNote=document.getElementById('el-inbound-lock-note');
+  if(tuning)tuning.style.display=inboundManaged?'none':'';
+  if(portWrap)portWrap.style.display=inboundManaged?'none':'';
+  if(lockNote)lockNote.style.display=inboundManaged?'flex':'none';
   document.getElementById('el-iplimit').value=l.ip_limit||0;
   if(!l.speed_limit_bytes){document.getElementById('el-speed').value='0';document.getElementById('el-speed-unit').value='MBIT';}
   else{document.getElementById('el-speed').value=(l.speed_limit_bytes*8/1024/1024).toFixed(2);document.getElementById('el-speed-unit').value='MBIT';}
@@ -1918,7 +1934,9 @@ async function saveEditLink(){
   const speed_limit_value=Number(document.getElementById('el-speed').value)||0;
   const speed_limit_unit=document.getElementById('el-speed-unit').value;
   const sub_token=document.getElementById('el-token').value.trim();
-  const body={label,custom_uid,note,limit_value:val||0,limit_unit:unit,fingerprint,alpn,port,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
+  const body={label,custom_uid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
+  const inboundManaged=document.getElementById('modal-edit-link')?.dataset.inboundManaged==='1';
+  if(!inboundManaged)Object.assign(body,{fingerprint,alpn,port});
   if(exp&&Number(exp)>0)body.expires_days=Number(exp);
   try{
     const r=await authF('/api/links/'+uuid,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
