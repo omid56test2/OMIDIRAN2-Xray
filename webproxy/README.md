@@ -60,9 +60,10 @@ the panel from starting.
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
 | `PORT` | platform-provided | `8000` | The single public container port behind the platform's HTTPS ingress. |
-| `WEBPROXY_CARRIER_MODE` | no | `websocket` | Telegram WEB carrier mode. |
+| `WEBPROXY_NATIVE_RELAY` | no | `0` | Set to `1` to select the in-process FastAPI relay with one fixed private MTProxy backend secret. The default `0` preserves the legacy Go relay. |
+| `WEBPROXY_CARRIER_MODE` | no | `websocket` | Legacy Go relay carrier mode; native mode currently supports the WebSocket carrier. |
 | `WEBPROXY_NAT_INFO` | sometimes | empty | MTProxy NAT mapping in `local-ip:public-ip` form, only when required by the host. |
-| `WEBPROXY_MAX_PROFILES` | no | `32` | Upper bound on profiles loaded by the reference relay. |
+| `WEBPROXY_MAX_PROFILES` | no | `32` | Upper bound on profiles loaded by the legacy reference relay. Native mode does not consume one backend profile per user. |
 
 Keep only the platform's single public application port routed from the internet.
 Do **not** create public mappings for the relay/admin, panel, MTProxy, or stats
@@ -96,6 +97,47 @@ Nginx listener; the application port is never exposed publicly. The same canonic
 hostname is also exported as `PUBLIC_HOSTNAME` and used by the panel for all four
 Xray links and subscription URLs.
 
+## Native FastAPI relay mode (opt-in)
+
+Set `WEBPROXY_NATIVE_RELAY=1` to select the new in-process implementation.
+The default remains `0` until the exact Telegram client versions used in the
+deployment have passed real-device compatibility tests.
+
+In native mode the public Nginx gateway sends the bridge root and
+`/api/v1/` carrier endpoints directly to FastAPI. The Go `tproxy-server`
+process is not started. The official MTProxy daemon remains private and listens
+on the loopback backend port.
+
+The container creates one random 128-bit `backend-secret` in
+`$DATA_DIR/webproxy` with mode 0600. The official MTProxy daemon starts with
+exactly that one `-S` secret. Every user keeps their own independently
+generated 128-bit Web Proxy secret in the panel's persistent assignment state.
+During the first 64-byte MTProxy handshake for each logical stream, FastAPI
+validates the client's handshake with that user's secret, then translates the
+handshake and both AES-CTR directions to the one private backend secret. The
+client-facing user secret is never passed in the MTProxy process arguments.
+
+Consequently, assigning or removing a user in native mode only changes panel
+state and the in-process session registry. It does not rewrite `profiles.json`,
+signal the container supervisor, or restart MTProxy. Revocation, expiry,
+disablement, deletion, and quota exhaustion close that user's active sessions.
+Web Proxy uplink/downlink bytes are attributed once to the logical user's
+primary profile so the existing per-user quota check can stop a session when
+the account limit is reached.
+
+The native relay currently uses one process-local session registry. Keep the
+default single Uvicorn worker and a single application replica. Do not start
+multiple ASGI workers or horizontally scale this mode until a shared
+session-owner/registry design exists; sharing the signing key alone does not
+share live WebSocket sessions.
+
+The native mode is still opt-in. The CI fake-backend tests validate the
+handshake translation, directional AES stream state, framed multiplexing,
+traffic accounting, and container routing. They are not a substitute for
+end-to-end tests with the exact Telegram Desktop/Android client builds used in
+production. Keep the legacy mode available for immediate rollback until those
+tests pass.
+
 ## Panel integration
 
 The fifth system-managed Inbound is `Telegram Web Proxy`. It is deliberately
@@ -112,13 +154,15 @@ profiles. The Users card shows a Telegram Web Proxy action only when assigned.
 That action calls the authenticated per-user endpoint and displays the
 individual `https://t.me/webproxy?...` link. The secret is not included in the
 ordinary Users listing, regular configuration links, or any subscription body.
-Removing the assignment or deleting the User removes that secret from the
-profile file; changes signal the container supervisor to restart only the relay
-and MTProxy children, leaving the panel and Xray process running.
+In legacy mode, removing the assignment or deleting the User removes that
+secret from the profile file; changes signal the container supervisor to
+restart only the relay and MTProxy children. In native mode, the assignment is
+removed from panel state and the user's active in-process sessions are closed
+without restarting either child process.
 
-The shared state and `profiles.json` live under the persistent `DATA_DIR`.
-The profile file and signing key directory are created with restrictive
-permissions. The container enables the relay by default and detects the public
+The shared state, signing key, fixed native backend secret and legacy
+`profiles.json` live under the persistent `DATA_DIR`. Secret files and
+directories are created with restrictive permissions. The container enables the relay by default and detects the public
 hostname from the host's environment; users do not need to configure relay
 variables. The actual relay port selected at startup is exported into the
 panel process and displayed on the Web Proxy Inbound card; no port needs
@@ -147,14 +191,12 @@ open the repository's **Packages** section, open `omidiran2-xray`, then use
 remain private, configure Altare with a registry credential that has
 `read:packages` access instead.
 
-The relay can load multiple unique profile secrets. The stock MTProxy backend
-accepts repeated `-S` arguments, so those profiles currently share one private
-backend listener. That listener cannot attribute backend bytes to a particular
-secret. The panel checks User activity and expiry when building the relay
-profile set, but per-user quota enforcement and traffic accounting are **not**
-implemented yet. Do not treat the existing Xray quota counters as proof of
-Telegram WEB proxy usage, and do not advertise this service as quota-accounted
-until the relay/backend is isolated or usage is attributed in the relay.
+In legacy mode, the relay can load multiple unique profile secrets. The stock
+MTProxy backend accepts repeated `-S` arguments, so those profiles share one
+private backend listener; that listener cannot attribute backend bytes to a
+particular user. Per-user Web Proxy quota accounting is therefore unavailable
+in legacy mode. Native mode uses one fixed backend secret and performs
+per-user accounting in FastAPI as described above.
 
 ## Operational requirements
 
