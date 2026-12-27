@@ -873,10 +873,6 @@ async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
                 raise
             else:
                 WEBPROXY_RUNTIME_DIRTY = False
-NATIVE_TWP_REGISTRY = None
-NATIVE_TWP_SWEEPER_TASK: asyncio.Task | None = None
-NATIVE_TWP_CONNECTIONS: dict[str, str] = {}
-NATIVE_TWP_IP_LOCK = asyncio.Lock()
         return True
 
 
@@ -1093,6 +1089,10 @@ WEBPROXY_RUNTIME_LOCK = asyncio.Lock()
 WEBPROXY_MUTATION_LOCK = asyncio.Lock()
 # True when profiles.json is newer than the running relay/MTProxy processes.
 WEBPROXY_RUNTIME_DIRTY = False
+NATIVE_TWP_REGISTRY = None
+NATIVE_TWP_SWEEPER_TASK: asyncio.Task | None = None
+NATIVE_TWP_CONNECTIONS: dict[str, str] = {}
+NATIVE_TWP_IP_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
