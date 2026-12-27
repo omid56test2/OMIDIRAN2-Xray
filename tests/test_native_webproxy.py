@@ -197,6 +197,34 @@ class NativeRelayStreamIntegrationTests(unittest.IsolatedAsyncioTestCase):
         server.close()
         await server.wait_closed()
 
+    async def test_open_stream_without_a_complete_handshake_expires(self):
+        session = relay.RelaySession(
+            "h" * 43,
+            "user_12345678901234567890",
+            b"a" * 16,
+            b"b" * 16,
+            "127.0.0.1",
+            2398,
+        )
+        sent_batches = []
+
+        async def sender(data):
+            sent_batches.append(data)
+
+        await session.attach(sender)
+        with patch.object(relay, "HANDSHAKE_TIMEOUT_SECONDS", 0.01):
+            await session.on_ws_message(relay.encode_frame(relay.FRAME_OPEN, 9))
+            await asyncio.sleep(0.05)
+
+        self.assertNotIn(9, session.streams)
+        emitted = [
+            (kind, stream_id)
+            for batch in sent_batches
+            for kind, stream_id, _payload in relay.parse_frames(batch)
+        ]
+        self.assertIn((relay.FRAME_CLOSE, 9), emitted)
+        await session.shutdown("handshake_timeout_test")
+
     async def test_assignment_revocation_authorizer_closes_streams(self):
         backend_secret = b"b" * 16
         user_secret = b"a" * 16
