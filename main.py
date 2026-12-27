@@ -2151,9 +2151,19 @@ async def create_inbound(request: Request, _=Depends(require_auth)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    async with INBOUNDS_LOCK:
-        INBOUNDS[inbound["id"]] = inbound
-    await save_state()
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            INBOUNDS[inbound["id"]] = dict(inbound)
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound["id"], inbound)
+        except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS.pop(inbound["id"], None)
+            logger.exception("Could not activate Xray Inbound %s", inbound["id"][:12])
+            raise HTTPException(status_code=503, detail="Xray could not activate this Inbound") from exc
+        await save_state()
+
     log_activity("inbound", f'Inbound "{inbound["remark"]}" created', "ok")
     return public_inbound(inbound)
 
@@ -2166,45 +2176,73 @@ async def update_inbound(inbound_id: str, request: Request, _=Depends(require_au
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unsupported inbound fields: {', '.join(sorted(unknown))}")
 
-    async with INBOUNDS_LOCK:
-        inbound = INBOUNDS.get(inbound_id)
-        if inbound is None:
-            raise HTTPException(status_code=404, detail="inbound not found")
-        if "remark" in body:
-            remark = str(body.get("remark") or "").strip()[:60]
-            if not remark:
-                raise HTTPException(status_code=400, detail="Inbound name is required")
-            inbound["remark"] = remark
-        if "enabled" in body:
-            inbound["enabled"] = bool(body["enabled"])
-        if "port" in body:
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            current = INBOUNDS.get(inbound_id)
+            if current is None:
+                raise HTTPException(status_code=404, detail="inbound not found")
+            previous = dict(current)
+            inbound = current
+            if "remark" in body:
+                remark = str(body.get("remark") or "").strip()[:60]
+                if not remark:
+                    raise HTTPException(status_code=400, detail="Inbound name is required")
+                inbound["remark"] = remark
+            if "enabled" in body:
+                inbound["enabled"] = bool(body["enabled"])
+            if "port" in body:
+                try:
+                    port = int(body["port"])
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
+                if port != DEFAULT_PORT:
+                    raise HTTPException(status_code=400, detail="Only public ingress port 443 is available until independent public listeners are implemented.")
+                inbound["port"] = port
+            if "fingerprint" in body:
+                from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
+                fingerprint = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
+                inbound["fingerprint"] = fingerprint if fingerprint in FINGERPRINTS else DEFAULT_FINGERPRINT
+            if "alpn" in body:
+                inbound["alpn"] = str(body.get("alpn") or "").strip()[:100]
+            inbound["updated_at"] = datetime.now().astimezone().isoformat()
+            inbound_snapshot = dict(inbound)
+
+        changed_user_fields = {
+            field: inbound_snapshot[field]
+            for field in ("port", "fingerprint", "alpn")
+            if field in body
+        }
+        if changed_user_fields:
+            async with LINKS_LOCK:
+                for user in LINKS.values():
+                    if user.get("inbound_id") == inbound_id:
+                        user.update(changed_user_fields)
+
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound_id, inbound_snapshot)
+        except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS[inbound_id] = previous
+            if changed_user_fields:
+                async with LINKS_LOCK:
+                    for user in LINKS.values():
+                        if user.get("inbound_id") == inbound_id:
+                            for field in changed_user_fields:
+                                if field in previous:
+                                    user[field] = previous[field]
+                                else:
+                                    user.pop(field, None)
             try:
-                port = int(body["port"])
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
-            if port != DEFAULT_PORT:
-                raise HTTPException(status_code=400, detail="Only public ingress port 443 is available until independent inbound listeners are implemented.")
-            inbound["port"] = port
-        if "fingerprint" in body:
-            from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
-            fingerprint = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
-            inbound["fingerprint"] = fingerprint if fingerprint in FINGERPRINTS else DEFAULT_FINGERPRINT
-        if "alpn" in body:
-            inbound["alpn"] = str(body.get("alpn") or "").strip()[:100]
-        inbound["updated_at"] = datetime.now().astimezone().isoformat()
-        inbound_snapshot = dict(inbound)
+                if XRAY_MANAGER is not None:
+                    await XRAY_MANAGER.sync_inbound(inbound_id, previous)
+            except Exception:
+                logger.exception("Could not restore Xray Inbound after failed update: %s", inbound_id[:12])
+            logger.exception("Could not update Xray Inbound %s", inbound_id[:12])
+            raise HTTPException(status_code=503, detail="Xray could not apply this Inbound update") from exc
 
-    # Inbound-level port/fingerprint/ALPN settings are inherited by its users.
-    if any(field in body for field in ("port", "fingerprint", "alpn")):
-        async with LINKS_LOCK:
-            for user in LINKS.values():
-                if user.get("inbound_id") != inbound_id:
-                    continue
-                for field in ("port", "fingerprint", "alpn"):
-                    if field in body:
-                        user[field] = inbound_snapshot[field]
+        await save_state()
 
-    await save_state()
     log_activity("inbound", f'Inbound "{inbound_snapshot["remark"]}" updated', "info")
     return {"ok": True, **public_inbound(inbound_snapshot)}
 
@@ -2220,10 +2258,21 @@ async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
                 detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
             )
         async with INBOUNDS_LOCK:
-            inbound = INBOUNDS.pop(inbound_id, None)
-    if inbound is None:
-        raise HTTPException(status_code=404, detail="inbound not found")
-    await save_state()
+            inbound = dict(INBOUNDS.get(inbound_id) or {})
+        if not inbound:
+            raise HTTPException(status_code=404, detail="inbound not found")
+
+        try:
+            if XRAY_MANAGER is not None:
+                await XRAY_MANAGER.sync_inbound(inbound_id, None)
+        except Exception as exc:
+            logger.exception("Could not remove Xray Inbound %s", inbound_id[:12])
+            raise HTTPException(status_code=503, detail="Xray could not remove this Inbound") from exc
+
+        async with INBOUNDS_LOCK:
+            INBOUNDS.pop(inbound_id, None)
+        await save_state()
+
     log_activity("inbound", f'Inbound "{inbound.get("remark", inbound_id)}" deleted', "warn")
     return {"ok": True, "deleted": inbound_id}
 
