@@ -149,6 +149,10 @@ until the relay/backend is isolated or usage is attributed in the relay.
 
 ## Operational requirements
 
+- MTProxy is started with a 512-connection cap (`-c 512`) and a matching
+  512 special-client cap (`-C 512`). The lower-case `-c` limit keeps the
+  daemon's file-descriptor request within common managed-container defaults;
+  do not raise it without also confirming the host's `nofile` hard limit.
 - The stock official MTProxy build is currently x86_64-only. The main panel can
   still build for other supported architectures, but enabling WEB proxy mode on
   a non-x86_64 runtime fails explicitly.
