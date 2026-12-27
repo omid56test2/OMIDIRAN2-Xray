@@ -36,7 +36,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn("async function toggleInbound(", DASHBOARD_HTML)
 
     def test_add_user_form_uses_optional_client_uuid_and_balanced_sections(self):
-        self.assertIn('class="cp-user-create"', DASHBOARD_HTML)
+        self.assertIn('class="cp-body cp-user-create"', DASHBOARD_HTML)
         self.assertIn('class="cp-user-layout"', DASHBOARD_HTML)
         self.assertIn('class="cp-limits-grid"', DASHBOARD_HTML)
         self.assertIn('id="nl-client-uuid"', DASHBOARD_HTML)
