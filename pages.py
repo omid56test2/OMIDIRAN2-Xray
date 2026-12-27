@@ -1789,10 +1789,10 @@ async function loadLinks(){
         '<div class="user-card-inbounds">'+inboundBadges+'</div>' +
         '<div class="user-subscription-row"><i class="ti ti-link"></i><code>'+safeSubUrl+'</code></div>' +
         '<div class="user-card-actions">' +
-          '<button class="btn btn-sm '+(userEnabled?'btn-g':'btn-d')+' btn-icon" onclick="toggleUserActive(\''+safeUserId+'\','+(!userEnabled)+')" title="'+activeLabel+'"><i class="ti '+(userEnabled?'ti-toggle-right':'ti-toggle-left')+'"></i></button>' +
-          '<button class="btn btn-sm btn-g btn-icon" onclick="openUserSubscription('+safeSubUrlJs+')" title="Open subscription page"><i class="ti ti-rss"></i></button>' +
           '<button class="btn btn-sm btn-g btn-icon" onclick="copyUserSubscription('+safeSubUrlJs+')" title="Copy subscription URL"><i class="ti ti-copy"></i></button>' +
           '<button class="btn btn-sm btn-g btn-icon" onclick="showUserSubscriptionQR('+safeSubUrlJs+','+safeLabelJs+')" title="Subscription QR"><i class="ti ti-qrcode"></i></button>' +
+          '<button class="btn btn-sm btn-g btn-icon" onclick="openUserSubscription('+safeSubUrlJs+')" title="Open subscription page"><i class="ti ti-rss"></i></button>' +
+          '<button class="btn btn-sm '+(userEnabled?'btn-g':'btn-d')+' btn-icon" onclick="toggleUserActive(\''+safeUserId+'\','+(!userEnabled)+')" title="'+activeLabel+'"><i class="ti '+(userEnabled?'ti-toggle-right':'ti-toggle-left')+'"></i></button>' +
           '<button class="btn btn-sm btn-amber btn-icon" onclick="openEditUser(\''+safeUserId+'\')" title="Edit User"><i class="ti ti-edit"></i></button>' +
           '<button class="btn btn-sm btn-g btn-icon" onclick="resetUserUsage(\''+safeUserId+'\')" title="Reset traffic"><i class="ti ti-rotate-ccw"></i></button>' +
           '<button class="btn btn-sm btn-d btn-icon" onclick="deleteUserGroup(\''+safeUserId+'\')" title="Delete User"><i class="ti ti-trash"></i></button>' +
