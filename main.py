@@ -3568,6 +3568,8 @@ async def update_link(uid: str, request: Request, _=Depends(require_auth)):
     await save_state()
     for profile_id in sync_profile_ids:
         await _sync_xray_link(profile_id)
+    if webproxy_native_enabled() and not _native_webproxy_user_allowed(group_id):
+        await _drop_native_webproxy_user(group_id, "user_policy_changed")
     return {"ok": True}
 
 @app.delete("/api/links/{uid}")
