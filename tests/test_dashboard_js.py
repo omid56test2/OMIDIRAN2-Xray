@@ -147,6 +147,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
             "Live Session Traffic",
             "Account traffic used",
             "Session traffic may reset on reconnect",
+            "Inbounds",
         )
         for phrase in shared_phrases:
             self.assertLess(LANG_CENTER_JS.index(phrase), shared_rules)
@@ -193,6 +194,33 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn('id="modal-create-sub"', DASHBOARD_HTML)
         self.assertNotIn("async function loadSubs()", DASHBOARD_HTML)
         self.assertNotIn("async function saveSubLinks", DASHBOARD_HTML)
+
+    def test_protocol_badges_use_a_balanced_four_color_palette(self):
+        self.assertIn("'vless-ws':['VLESS · WS','pc-ws']", DASHBOARD_HTML)
+        self.assertIn("'vmess-ws':['VMess · WS','pc-vmess']", DASHBOARD_HTML)
+        self.assertIn("'trojan-ws':['Trojan · WS','pc-trojan']", DASHBOARD_HTML)
+        self.assertIn("'shadowsocks-ws':['Shadowsocks · WS','pc-shadowsocks']", DASHBOARD_HTML)
+        self.assertIn(".pc-vmess{background:rgba(139,92,246,.14);color:#A78BFA}", DASHBOARD_HTML)
+        self.assertIn(".pc-shadowsocks{background:rgba(20,184,166,.14);color:#2DD4BF}", DASHBOARD_HTML)
+        self.assertIn("backgroundColor:['#3B82F6','#A78BFA','#F87171','#2DD4BF']", DASHBOARD_HTML)
+
+    def test_add_user_is_opened_from_the_users_header_in_a_modal(self):
+        self.assertIn('id="users-add-user-btn"', DASHBOARD_HTML)
+        self.assertIn('onclick="openCreateUser()"', DASHBOARD_HTML)
+        self.assertIn('id="modal-create-user"', DASHBOARD_HTML)
+        self.assertIn('role="dialog" aria-modal="true"', DASHBOARD_HTML)
+        self.assertIn("function openCreateUser()", DASHBOARD_HTML)
+        self.assertIn("closeModal('modal-create-user')", DASHBOARD_HTML)
+        self.assertIn("'Inbounds':'اینباندها'", DASHBOARD_HTML)
+        modal_start = DASHBOARD_HTML.index('id="modal-create-user"')
+        modal_end = DASHBOARD_HTML.index('id="modal-edit-link"', modal_start)
+        modal_markup = DASHBOARD_HTML[modal_start:modal_end]
+        self.assertIn('class="cp-body cp-user-create"', modal_markup)
+        self.assertIn('id="nl-create-submit"', modal_markup)
+        users_start = DASHBOARD_HTML.index('<section class="pg" id="pg-users">')
+        users_end = DASHBOARD_HTML.index('<section class="pg" id="pg-connections">', users_start)
+        users_page = DASHBOARD_HTML[users_start:users_end]
+        self.assertNotIn('class="create-panel"', users_page)
 
     def test_all_new_protocols_are_named_in_the_dashboard(self):
         for label in (
