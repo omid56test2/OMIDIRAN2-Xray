@@ -297,10 +297,22 @@ start_mtproxy() {
   for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
   args+=(--aes-pwd "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE" -M 1 -C 4096)
   if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
-  "${args[@]}" >/dev/null 2>&1 &
+  local startup_log="/tmp/omid-mtproxy-startup.log"
+  : > "$startup_log"
+  chmod 600 "$startup_log"
+  "${args[@]}" >/dev/null 2>"$startup_log" &
   MTPROXY_PID=$!
   sleep 1
-  kill -0 "$MTPROXY_PID" 2>/dev/null
+  if ! kill -0 "$MTPROXY_PID" 2>/dev/null; then
+    local exit_status=0
+    wait "$MTPROXY_PID" 2>/dev/null || exit_status=$?
+    printf 'MTProxy exited during startup (status=%s).\n' "$exit_status" >&2
+    if [[ -s "$startup_log" ]]; then
+      # Never expose long hexadecimal values such as client or server secrets.
+      sed -E 's/[[:xdigit:]]{32,}/[redacted-hex]/g' "$startup_log" | tail -n 25 >&2
+    fi
+    return 1
+  fi
 }
 
 start_relay() {
