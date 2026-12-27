@@ -423,7 +423,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(metadata.startswith("Username: "))
         self.assertNotIn("Subscription-ID-5090", metadata)
         self.assertIn("📊", metadata)
-        self.assertIn("/1.00 GB", metadata)
+        self.assertIn("📊100 B/1.00 GB", metadata)
         self.assertIn("⏳∞D", metadata)
 
         config_lines = lines[1:]
@@ -459,7 +459,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         profile = {
             "label": "Username Example",
             "client_uuid": "Telegram-ID-IRAN5090",
-            "used_bytes": 512,
+            "used_bytes": 256,
             "limit_bytes": 1024,
             "expires_at": (datetime.now() + timedelta(days=2)).isoformat(),
         }
@@ -468,9 +468,21 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         remark = unquote(urlsplit(link).fragment)
         self.assertEqual(
             remark,
-            "Username Example | 📊512 B/1.0 KB | ⏳2D",
+            "Username Example | 📊256 B/1.0 KB | ⏳2D",
         )
         self.assertNotIn("Telegram-ID-IRAN5090", remark)
+
+        unlimited_profile = {
+            "label": "Unlimited User",
+            "used_bytes": 0,
+            "limit_bytes": 0,
+        }
+        unlimited_remark = unquote(
+            urlsplit(main.build_socks5_status_link(unlimited_profile)).fragment
+        )
+        self.assertTrue(
+            unlimited_remark.startswith("Unlimited User | 📊0 B/UNLIMITED |")
+        )
 
     async def test_subscription_metadata_is_added_once_per_logical_user(self):
         first = await main.create_user(make_request({
