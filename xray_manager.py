@@ -393,16 +393,15 @@ class XrayManager:
         family = target["family"]
         email = self._email(uid)
         user = self._xray_user(uid, link, family)
-        user_config = {
-            "inbounds": [{
-                "tag": target["tag"],
-                "protocol": family,
-                "settings": {
-                    "clients": [user],
-                    **({"decryption": "none"} if family == "vless" else {}),
-                },
-            }]
+        # Xray's "api adu" CLI decodes a complete InboundDetourConfig and
+        # calls Build() before extracting the clients array; listen and port
+        # are required even though HandlerService only consumes tag + user.
+        inbound_config = self._inbound_payload(inbound_id, inbound, target)["inbounds"][0]
+        inbound_config["settings"] = {
+            "clients": [user],
+            **({"decryption": "none"} if family == "vless" else {}),
         }
+        user_config = {"inbounds": [inbound_config]}
         path = await self._write_temp_json("add-user-", user_config)
         try:
             output = await self._run_cli(
