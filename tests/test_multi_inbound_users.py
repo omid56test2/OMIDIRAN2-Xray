@@ -292,6 +292,28 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({link["uuid"] for link in data["links"]}, {first_id, second_id})
         self.assertTrue(data["sub_url"].endswith("/sub/OMID-DATA"))
 
+    async def test_public_subscription_url_keeps_localhost_port(self):
+        request = make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "Local preview user",
+            "sub_token": "OMID-LOCAL",
+        })
+        request.scope["scheme"] = "http"
+        request.scope["server"] = ("127.0.0.1", 8000)
+        request.scope["headers"] = [
+            (key, b"127.0.0.1:8000" if key == b"host" else value)
+            for key, value in request.scope["headers"]
+        ]
+
+        created = await main.create_user(request)
+        self.assertIn("http://127.0.0.1:8000/sub/OMID-LOCAL", created["sub_url"])
+
+        links_payload = await main.list_links(request)
+        self.assertIn("http://127.0.0.1:8000/sub/OMID-LOCAL", links_payload["links"][0]["sub_url"])
+
+        public_data = await main.public_sub_data("OMID-LOCAL", request)
+        self.assertIn("http://127.0.0.1:8000/sub/OMID-LOCAL", public_data["sub_url"])
+
     async def test_user_quota_and_ip_limit_are_aggregated_across_profiles(self):
         created = await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
