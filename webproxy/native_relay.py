@@ -876,24 +876,54 @@ async function createSession(firstBatch){
   const welcome=await response.arrayBuffer();
   if(welcome.byteLength!==8||new Uint8Array(welcome)[0]!==0x11||new Uint8Array(welcome).slice(1).some(v=>v!==0))throw Error('welcome');
   if(stopped)return;
-  deliver(welcome);openCarrier();
+  // Telegram's client expects WELCOME only after the carrier is attached.
+  // Opening the socket first avoids a race where the client starts sending
+  // streams before the relay has accepted the WebSocket session.
+  await openCarrier();
+  if(stopped)return;
+  deliver(welcome);
+  state('connected');
  }catch(error){failed()}
 }
 function openCarrier(){
- const url=cfg.origin.replace(/^https:/,'wss:')+'/api/v1/ws';
- socket=new WebSocket(url,'tproxy-v1.'+sessionToken);socket.binaryType='arraybuffer';
- socket.onopen=()=>{
-  if(stopped)return;clearTimeout(timer);timer=null;state('connected');
-  try{for(const item of pending){if(socket.bufferedAmount+item.byteLength>cfg.maxBufferedBytes)throw Error('uplink buffer');socket.send(item)}}catch(error){failed();return}
-  pending.length=0;pendingBytes=0;
- };
- socket.onmessage=event=>{
-  if(stopped)return;
-  if(!(event.data instanceof ArrayBuffer)||!event.data.byteLength||event.data.byteLength>cfg.batchLimit){failed();return}
-  try{deliver(event.data)}catch(error){failed()}
- };
- socket.onerror=()=>{};
- socket.onclose=()=>{if(!stopped)failed()};
+ return new Promise((resolve,reject)=>{
+  const url=cfg.origin.replace(/^https:/,'wss:')+'/api/v1/ws';
+  let opened=false,settled=false;
+  const finish=(error)=>{
+   if(settled)return;
+   settled=true;
+   clearTimeout(openingTimer);
+   if(error)reject(error);else resolve();
+  };
+  const openingTimer=setTimeout(()=>{
+   if(opened||settled)return;
+   try{if(socket)socket.close()}catch{}
+   finish(Error('websocket connect timeout'));
+  },cfg.connectTimeout);
+  socket=new WebSocket(url,'tproxy-v1.'+sessionToken);socket.binaryType='arraybuffer';
+  socket.onopen=()=>{
+   if(stopped){try{socket.close()}catch{};finish(Error('bridge stopped'));return}
+   opened=true;clearTimeout(timer);timer=null;state('connected');
+   try{
+    for(const item of pending){
+     if(socket.bufferedAmount+item.byteLength>cfg.maxBufferedBytes)throw Error('uplink buffer');
+     socket.send(item);
+    }
+    pending.length=0;pendingBytes=0;
+   }catch(error){finish(error);return}
+   finish();
+  };
+  socket.onmessage=event=>{
+   if(stopped)return;
+   if(!(event.data instanceof ArrayBuffer)||!event.data.byteLength||event.data.byteLength>cfg.batchLimit){failed();return}
+   try{deliver(event.data)}catch(error){failed()}
+  };
+  socket.onerror=()=>{if(!opened)finish(Error('websocket failed'))};
+  socket.onclose=()=>{
+   if(!opened){finish(Error('websocket closed during setup'));return}
+   if(!stopped)failed();
+  };
+ });
 }
 function fromApp(data){
  if(stopped)return;
