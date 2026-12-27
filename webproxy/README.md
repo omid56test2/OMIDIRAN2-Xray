@@ -121,9 +121,19 @@ Consequently, assigning or removing a user in native mode only changes panel
 state and the in-process session registry. It does not rewrite `profiles.json`,
 signal the container supervisor, or restart MTProxy. Revocation, expiry,
 disablement, deletion, and quota exhaustion close that user's active sessions.
-Web Proxy uplink/downlink bytes are attributed once to the logical user's
-primary profile so the existing per-user quota check can stop a session when
-the account limit is reached.
+Web Proxy uplink/downlink bytes (including the initial 64-byte client
+handshake) are attributed once to the logical user's primary profile, with
+separate upload/download counters, so the existing aggregate per-user quota
+check can stop a session when the account limit is reached.
+
+The native relay bounds resource use at both levels: at most 512 live sessions
+globally and 8 per logical user; at most 64 streams per session; 8 MiB queued
+per stream, 32 MiB queued per session, and a shared 128 MiB / 65,536-item
+uplink queue budget across the whole process. Streams that do not complete
+their first 64-byte MTProxy handshake within 15 seconds are closed. Expired
+sessions are swept every 10 seconds, and a user's live sessions are revoked as
+soon as a policy update makes that account inactive, expired, disabled, or over
+quota.
 
 The native relay currently uses one process-local session registry. Keep the
 default single Uvicorn worker and a single application replica. Do not start
@@ -143,8 +153,9 @@ tests pass.
 The fifth system-managed Inbound is `Telegram Web Proxy`. It is deliberately
 kept outside the Xray `BUILTIN_INBOUND_IDS` registry: the four existing Xray
 profiles remain unchanged. The Inbounds page shows the relay protocol,
-TLS + WebSocket transport, configured domain, public 443 port, private relay
-port 8080, root Bridge URL, readiness, and assigned users. The system service
+TLS + WebSocket transport, configured domain, public 443 port, private
+application/relay port, root Bridge URL, readiness, and assigned users. The
+private port points to FastAPI in native mode and to the Go relay in legacy mode. The system service
 cannot be deleted; it can be enabled or disabled once the relay is configured.
 
 In Add User and Edit User, Telegram Web Proxy is an optional additional service
