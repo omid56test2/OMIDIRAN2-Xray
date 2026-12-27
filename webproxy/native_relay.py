@@ -66,7 +66,7 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 CAPABILITY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 SECRET_RE = re.compile(r"^(?:[0-9a-f]{32}|dd[0-9a-f]{32})$")
 
-BytesCallback = Callable[[str, int, int, str], None]
+BytesCallback = Callable[[str, int, int, str, bool], Awaitable[int]]
 ThrottleCallback = Callable[[str, int], Awaitable[None]]
 SendCallback = Callable[[bytes], Awaitable[None]]
 
@@ -537,6 +537,10 @@ class RelaySession:
             client_crypto = decode_client_handshake(bytes(stream.handshake), self.user_secret)
             if self.on_throttle is not None:
                 await self.on_throttle(self.user_id, 64)
+            if self.on_bytes is not None:
+                accepted = await self.on_bytes(self.user_id, 64, 0, self.token, True)
+                if accepted != 64:
+                    raise RelayProtocolError("traffic quota is insufficient for the MTProxy handshake")
             backend_crypto = create_backend_handshake(
                 client_crypto.dc_tag, client_crypto.dc_id, self.backend_secret
             )
@@ -550,8 +554,6 @@ class RelaySession:
             stream.backend_crypto = backend_crypto
             writer.write(backend_crypto.handshake)
             await asyncio.wait_for(writer.drain(), timeout=BACKEND_WRITE_TIMEOUT_SECONDS)
-            if self.on_bytes:
-                self.on_bytes(self.user_id, 64, 0, self.token)
             stream.handshake.clear()
             await self._grant_receive_window(stream, 64)
             stream.reader_task = asyncio.create_task(self._read_backend(stream))
@@ -565,17 +567,26 @@ class RelaySession:
 
         if stream.client_crypto is None or stream.backend_crypto is None or stream.writer is None:
             raise RuntimeError("relay stream handshake did not initialise")
+        consumed = 0
         for offset in range(0, len(payload), DATA_CHUNK):
-            chunk = payload[offset:offset + DATA_CHUNK]
+            requested = payload[offset:offset + DATA_CHUNK]
             if self.on_throttle is not None:
-                await self.on_throttle(self.user_id, len(chunk))
+                await self.on_throttle(self.user_id, len(requested))
+            accepted = len(requested)
+            if self.on_bytes is not None:
+                accepted = await self.on_bytes(self.user_id, len(requested), 0, self.token, False)
+            if accepted <= 0:
+                raise RelayProtocolError("traffic quota reached")
+            chunk = requested[:accepted]
             clear = stream.client_crypto.inbound.update(chunk)
             encrypted = stream.backend_crypto.outbound.update(clear)
             stream.writer.write(encrypted)
             await asyncio.wait_for(stream.writer.drain(), timeout=BACKEND_WRITE_TIMEOUT_SECONDS)
-            if self.on_bytes:
-                self.on_bytes(self.user_id, len(chunk), 0, self.token)
-        await self._grant_receive_window(stream, len(payload))
+            consumed += accepted
+            if accepted < len(requested):
+                await self._close_stream(stream.stream_id, notify=True)
+                return
+        await self._grant_receive_window(stream, consumed)
 
     async def _grant_receive_window(self, stream: StreamState, amount: int) -> None:
         if amount <= 0 or stream.closed or self.closed:
@@ -603,6 +614,14 @@ class RelaySession:
                 if not data:
                     break
                 self.touch()
+                requested = len(data)
+                accepted = requested
+                if self.on_bytes is not None:
+                    accepted = await self.on_bytes(self.user_id, 0, requested, self.token, False)
+                if accepted <= 0:
+                    await self._close_stream(stream.stream_id, notify=True)
+                    return
+                data = data[:accepted]
                 if self.on_throttle is not None:
                     await self.on_throttle(self.user_id, len(data))
                 stream.send_credit -= len(data)
@@ -611,8 +630,9 @@ class RelaySession:
                 clear = stream.backend_crypto.inbound.update(data)
                 encrypted = stream.client_crypto.outbound.update(clear)
                 await self._emit(FRAME_DATA, stream.stream_id, encrypted)
-                if self.on_bytes:
-                    self.on_bytes(self.user_id, 0, len(data), self.token)
+                if accepted < requested:
+                    await self._close_stream(stream.stream_id, notify=True)
+                    return
         except asyncio.CancelledError:
             raise
         except Exception as exc:
