@@ -2259,18 +2259,26 @@ async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
             )
         async with INBOUNDS_LOCK:
             inbound = dict(INBOUNDS.get(inbound_id) or {})
-        if not inbound:
-            raise HTTPException(status_code=404, detail="inbound not found")
+            if not inbound:
+                raise HTTPException(status_code=404, detail="inbound not found")
+            # Remove it from the desired state before telling Xray to remove its
+            # handler; the manager's reconciliation snapshot must not re-add it.
+            INBOUNDS.pop(inbound_id, None)
 
         try:
             if XRAY_MANAGER is not None:
                 await XRAY_MANAGER.sync_inbound(inbound_id, None)
         except Exception as exc:
+            async with INBOUNDS_LOCK:
+                INBOUNDS[inbound_id] = inbound
+            try:
+                if XRAY_MANAGER is not None:
+                    await XRAY_MANAGER.sync_inbound(inbound_id, inbound)
+            except Exception:
+                logger.exception("Could not restore Xray Inbound after failed delete: %s", inbound_id[:12])
             logger.exception("Could not remove Xray Inbound %s", inbound_id[:12])
             raise HTTPException(status_code=503, detail="Xray could not remove this Inbound") from exc
 
-        async with INBOUNDS_LOCK:
-            INBOUNDS.pop(inbound_id, None)
         await save_state()
 
     log_activity("inbound", f'Inbound "{inbound.get("remark", inbound_id)}" deleted', "warn")
