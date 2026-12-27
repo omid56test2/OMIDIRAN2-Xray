@@ -25,7 +25,9 @@ import logging
 import re
 
 from inbound_registry import (
+    BUILTIN_INBOUND_IDS,
     create_inbound_record,
+    ensure_builtin_inbounds,
     ensure_legacy_inbound,
     migrate_legacy_links,
     public_inbound,
@@ -190,9 +192,15 @@ async def lifespan(app: FastAPI):
     # Persistence must be available before the panel starts serving traffic.
     await verify_persistence()
     await load_state()
-    # Ensure a real default user + legacy VLESS WS profile exists before Xray
-    # snapshots the registry. This preserves first-run panel behavior.
+    # Keep the backwards-compatible default user, then normalize the registry
+    # to the four fixed, read-only WebSocket profiles before Xray starts.
     await ensure_default_link()
+    async with INBOUND_ASSIGN_LOCK:
+        async with INBOUNDS_LOCK:
+            async with LINKS_LOCK:
+                builtin_changed = ensure_builtin_inbounds(INBOUNDS, LINKS)
+    if builtin_changed:
+        await save_state()
 
     # Start Xray only in deployments that explicitly enable the migration.
     # The manager binds both its WS ingress and management API to loopback.
@@ -884,8 +892,10 @@ def build_vless_remark(link: dict) -> str:
         days_left = "∞"
         expire_date = "UNLIMITED"
 
+    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(link.get("custom_uid") or "")).strip()[:64]
+    identity = f"{inbound}-{email}" + (f" · {custom_uid}" if custom_uid else "")
     return (
-        f"{inbound}-{email} | "
+        f"{identity} | "
         f"📊{traffic_used}/{traffic_total} | "
         f"💾{traffic_left} | "
         f"⏳{days_left}D | "
@@ -1798,6 +1808,8 @@ async def make_link(
     speed_limit_bytes: int = 0,
     sub_token: str = "",
     inbound_id: str | None = None,
+    user_group_id: str | None = None,
+    custom_uid: str = "",
 ) -> tuple[str, dict]:
     protocol = normalize_protocol(protocol)
     fingerprint = (fingerprint or DEFAULT_FINGERPRINT).strip().lower()
@@ -1848,6 +1860,8 @@ async def make_link(
             "ip_limit": max(0, ip_limit),
             "speed_limit_bytes": max(0, speed_limit_bytes),
             "sub_token": (sub_token or "").strip(),
+            "user_group_id": str(user_group_id or uid).strip()[:64],
+            "custom_uid": re.sub(r"[\x00-\x1f\x7f]", "", str(custom_uid or "")).strip()[:64],
             }
     if sub_id:
         async with SUBS_LOCK:
@@ -2162,168 +2176,61 @@ async def delete_link(uid: str, _=Depends(require_auth)):
 
 # ── Inbounds / Users API (backward-compatible facade over existing links) ────
 @app.get("/api/inbounds")
-async def list_inbounds(_=Depends(require_auth)):
+async def list_inbounds(request: Request, _=Depends(require_auth)):
+    """Return exactly the four system-managed WebSocket Inbounds."""
     async with INBOUNDS_LOCK:
         inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
     async with LINKS_LOCK:
         user_snapshot = [dict(value) for value in LINKS.values()]
+
+    host = get_host(request)
     result = []
-    for inbound_id, inbound in inbound_snapshot.items():
+    for inbound_id in BUILTIN_INBOUND_IDS:
+        inbound = inbound_snapshot.get(inbound_id)
+        if not inbound:
+            continue
         linked = []
         for user in user_snapshot:
             if user.get("inbound_id") == inbound_id:
                 user_view = dict(user)
                 user_view["is_allowed"] = is_link_allowed(user)
                 linked.append(user_view)
-        result.append(public_inbound(inbound, linked))
-    result.sort(key=lambda item: (item.get("created_at") or "", item.get("remark") or ""), reverse=True)
+        item = public_inbound(inbound, linked)
+        item["public_host"] = host
+        item["public_port"] = int(inbound.get("port") or DEFAULT_PORT)
+        item["public_endpoint"] = f"{host}:{int(inbound.get('port') or DEFAULT_PORT)}"
+        result.append(item)
+
     return {
         "inbounds": result,
-        "supported_protocols": list(PROTOCOLS),
+        "supported_protocols": [item.get("protocol") for item in result],
         "httpupgrade_available": False,
+        "readonly": True,
     }
 
 
 @app.post("/api/inbounds")
 async def create_inbound(request: Request, _=Depends(require_auth)):
-    body = await request.json()
-    try:
-        inbound = create_inbound_record(body)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    async with INBOUND_ASSIGN_LOCK:
-        async with INBOUNDS_LOCK:
-            INBOUNDS[inbound["id"]] = dict(inbound)
-        try:
-            if XRAY_MANAGER is not None:
-                await XRAY_MANAGER.sync_inbound(inbound["id"], inbound)
-        except Exception as exc:
-            async with INBOUNDS_LOCK:
-                INBOUNDS.pop(inbound["id"], None)
-            logger.exception("Could not activate Xray Inbound %s", inbound["id"][:12])
-            raise HTTPException(status_code=503, detail="Xray could not activate this Inbound") from exc
-        await save_state()
-
-    log_activity("inbound", f'Inbound "{inbound["remark"]}" created', "ok")
-    return public_inbound(inbound)
+    raise HTTPException(
+        status_code=403,
+        detail="Inbound profiles are system-managed. Creating new Inbounds is disabled.",
+    )
 
 
 @app.patch("/api/inbounds/{inbound_id}")
 async def update_inbound(inbound_id: str, request: Request, _=Depends(require_auth)):
-    body = await request.json()
-    allowed = {"remark", "enabled", "port", "fingerprint", "alpn"}
-    unknown = set(body) - allowed
-    if unknown:
-        raise HTTPException(status_code=400, detail=f"Unsupported inbound fields: {', '.join(sorted(unknown))}")
-
-    async with INBOUND_ASSIGN_LOCK:
-        async with INBOUNDS_LOCK:
-            current = INBOUNDS.get(inbound_id)
-            if current is None:
-                raise HTTPException(status_code=404, detail="inbound not found")
-            previous = dict(current)
-            inbound = current
-            if "remark" in body:
-                remark = str(body.get("remark") or "").strip()[:60]
-                if not remark:
-                    raise HTTPException(status_code=400, detail="Inbound name is required")
-                inbound["remark"] = remark
-            if "enabled" in body:
-                inbound["enabled"] = bool(body["enabled"])
-            if "port" in body:
-                try:
-                    port = int(body["port"])
-                except (TypeError, ValueError):
-                    raise HTTPException(status_code=400, detail="Port must be an integer between 1 and 65535")
-                if port != DEFAULT_PORT:
-                    raise HTTPException(status_code=400, detail="Only public ingress port 443 is available until independent public listeners are implemented.")
-                inbound["port"] = port
-            if "fingerprint" in body:
-                from inbound_registry import FINGERPRINTS, DEFAULT_FINGERPRINT
-                fingerprint = str(body.get("fingerprint") or DEFAULT_FINGERPRINT).strip().lower()
-                inbound["fingerprint"] = fingerprint if fingerprint in FINGERPRINTS else DEFAULT_FINGERPRINT
-            if "alpn" in body:
-                inbound["alpn"] = str(body.get("alpn") or "").strip()[:100]
-            inbound["updated_at"] = datetime.now().astimezone().isoformat()
-            inbound_snapshot = dict(inbound)
-
-        changed_user_fields = {
-            field: inbound_snapshot[field]
-            for field in ("port", "fingerprint", "alpn")
-            if field in body
-        }
-        if changed_user_fields:
-            async with LINKS_LOCK:
-                for user in LINKS.values():
-                    if user.get("inbound_id") == inbound_id:
-                        user.update(changed_user_fields)
-
-        try:
-            if XRAY_MANAGER is not None:
-                await XRAY_MANAGER.sync_inbound(inbound_id, inbound_snapshot)
-        except Exception as exc:
-            async with INBOUNDS_LOCK:
-                INBOUNDS[inbound_id] = previous
-            if changed_user_fields:
-                async with LINKS_LOCK:
-                    for user in LINKS.values():
-                        if user.get("inbound_id") == inbound_id:
-                            for field in changed_user_fields:
-                                if field in previous:
-                                    user[field] = previous[field]
-                                else:
-                                    user.pop(field, None)
-            try:
-                if XRAY_MANAGER is not None:
-                    await XRAY_MANAGER.sync_inbound(inbound_id, previous)
-            except Exception:
-                logger.exception("Could not restore Xray Inbound after failed update: %s", inbound_id[:12])
-            logger.exception("Could not update Xray Inbound %s", inbound_id[:12])
-            raise HTTPException(status_code=503, detail="Xray could not apply this Inbound update") from exc
-
-        await save_state()
-
-    log_activity("inbound", f'Inbound "{inbound_snapshot["remark"]}" updated', "info")
-    return {"ok": True, **public_inbound(inbound_snapshot)}
+    raise HTTPException(
+        status_code=403,
+        detail="The four built-in Inbounds are read-only and cannot be edited.",
+    )
 
 
 @app.delete("/api/inbounds/{inbound_id}")
 async def delete_inbound(inbound_id: str, _=Depends(require_auth)):
-    async with INBOUND_ASSIGN_LOCK:
-        async with LINKS_LOCK:
-            linked_ids = [uid for uid, user in LINKS.items() if user.get("inbound_id") == inbound_id]
-        if linked_ids:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Inbound has {len(linked_ids)} linked user(s); move or delete them first.",
-            )
-        async with INBOUNDS_LOCK:
-            inbound = dict(INBOUNDS.get(inbound_id) or {})
-            if not inbound:
-                raise HTTPException(status_code=404, detail="inbound not found")
-            # Remove it from the desired state before telling Xray to remove its
-            # handler; the manager's reconciliation snapshot must not re-add it.
-            INBOUNDS.pop(inbound_id, None)
-
-        try:
-            if XRAY_MANAGER is not None:
-                await XRAY_MANAGER.sync_inbound(inbound_id, None)
-        except Exception as exc:
-            async with INBOUNDS_LOCK:
-                INBOUNDS[inbound_id] = inbound
-            try:
-                if XRAY_MANAGER is not None:
-                    await XRAY_MANAGER.sync_inbound(inbound_id, inbound)
-            except Exception:
-                logger.exception("Could not restore Xray Inbound after failed delete: %s", inbound_id[:12])
-            logger.exception("Could not remove Xray Inbound %s", inbound_id[:12])
-            raise HTTPException(status_code=503, detail="Xray could not remove this Inbound") from exc
-
-        await save_state()
-
-    log_activity("inbound", f'Inbound "{inbound.get("remark", inbound_id)}" deleted', "warn")
-    return {"ok": True, "deleted": inbound_id}
+    raise HTTPException(
+        status_code=403,
+        detail="The four built-in Inbounds are protected and cannot be deleted.",
+    )
 
 
 @app.get("/api/users")
@@ -2331,33 +2238,87 @@ async def list_users(request: Request, _=Depends(require_auth)):
     links_response = await list_links(request, _)
     async with INBOUNDS_LOCK:
         inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
+
     users = []
     for link in links_response.get("links", []):
-        inbound = inbound_snapshot.get(str(link.get("inbound_id") or ""))
+        inbound_id = str(link.get("inbound_id") or "")
+        inbound = inbound_snapshot.get(inbound_id)
+        group_id = str(link.get("user_group_id") or link.get("uuid") or "")
         users.append({
             **link,
-            "user_id": link["uuid"],
+            "profile_id": link["uuid"],
+            "user_id": group_id,
+            "user_group_id": group_id,
             "email": link.get("label") or "",
+            "custom_uid": link.get("custom_uid") or "",
             "allowed": is_link_allowed(link),
             "inbound": dict(inbound) if inbound else None,
         })
-    return {"users": users, "count": len(users)}
+    group_count = len({item["user_id"] for item in users})
+    return {"users": users, "count": group_count, "profiles_count": len(users)}
+
+
+def _parse_selected_inbound_ids(body: dict) -> list[str]:
+    raw = body.get("inbound_ids")
+    if raw is None:
+        raw = [body.get("inbound_id")] if body.get("inbound_id") else []
+    elif isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="inbound_ids must be an array.")
+
+    selected = []
+    for value in raw:
+        inbound_id = str(value or "").strip()
+        if not inbound_id:
+            continue
+        if inbound_id not in selected:
+            selected.append(inbound_id)
+    if not selected:
+        raise HTTPException(status_code=400, detail="Select at least one Inbound.")
+    if any(item not in BUILTIN_INBOUND_IDS for item in selected):
+        raise HTTPException(status_code=400, detail="Only the four built-in Inbounds can be assigned to users.")
+    return selected
+
+
+async def _load_selected_builtin_inbounds(inbound_ids: list[str]) -> list[dict]:
+    async with INBOUNDS_LOCK:
+        selected = [dict(INBOUNDS.get(inbound_id) or {}) for inbound_id in inbound_ids]
+    missing = [
+        inbound_id for inbound_id, inbound in zip(inbound_ids, selected)
+        if not inbound or not inbound.get("readonly") or inbound.get("source") != "builtin"
+    ]
+    if missing:
+        raise HTTPException(status_code=409, detail="One or more built-in Inbounds are unavailable.")
+    if any(not item.get("enabled", True) for item in selected):
+        raise HTTPException(status_code=409, detail="One or more selected Inbounds are disabled.")
+    return selected
+
+
+def _profile_view(uid: str, link: dict, inbound: dict | None, host: str, scheme: str) -> dict:
+    token = (link.get("sub_token") or "").strip()
+    sub_slug = token or uid
+    return {
+        **link,
+        "uuid": uid,
+        "profile_id": uid,
+        "user_id": str(link.get("user_group_id") or uid),
+        "user_group_id": str(link.get("user_group_id") or uid),
+        "email": link.get("label") or "",
+        "custom_uid": link.get("custom_uid") or "",
+        "expired": is_link_expired(link),
+        "allowed": is_link_allowed(link),
+        "inbound": dict(inbound) if inbound else None,
+        "vless_link": vless_link_for_link(link, uid, host),
+        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+    }
 
 
 @app.post("/api/users")
 async def create_user(request: Request, _=Depends(require_auth)):
     body = await request.json()
-    inbound_id = str(body.get("inbound_id") or "").strip()
-    if not inbound_id:
-        raise HTTPException(status_code=400, detail="inbound_id is required")
-
-    async with INBOUNDS_LOCK:
-        selected_inbound = INBOUNDS.get(inbound_id)
-        selected_inbound = dict(selected_inbound) if selected_inbound else None
-    if selected_inbound is None:
-        raise HTTPException(status_code=404, detail="inbound not found")
-    if not selected_inbound.get("enabled", True):
-        raise HTTPException(status_code=400, detail="inbound is disabled")
+    inbound_ids = _parse_selected_inbound_ids(body)
+    selected_inbounds = await _load_selected_builtin_inbounds(inbound_ids)
 
     try:
         limit_value = float(body.get("limit_value") or 0)
@@ -2381,53 +2342,167 @@ async def create_user(request: Request, _=Depends(require_auth)):
     label = str(body.get("email") or body.get("name") or "").strip()[:60]
     if not label:
         label = "user-" + secrets.token_hex(4)
+    custom_uid = re.sub(r"[\x00-\x1f\x7f]", "", str(body.get("custom_uid") or "")).strip()[:64]
+
     sub_token_raw = str(body.get("sub_token") or "").strip()
     token_ok, token_result = normalize_sub_token(sub_token_raw)
     if not token_ok:
         raise HTTPException(status_code=400, detail=token_result)
-    sub_token = token_result
 
-    try:
-        uid, link = await make_link(
-            label=label,
-            limit_bytes=limit_bytes,
-            expires_at=expires_at,
-            note=str(body.get("note") or ""),
-            sub_id=str(body.get("sub_id") or "") or None,
-            protocol=selected_inbound["protocol"],
-            fingerprint=selected_inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
-            alpn=selected_inbound.get("alpn") or "",
-            port=int(selected_inbound.get("port") or DEFAULT_PORT),
-            ip_limit=ip_limit,
-            speed_limit_bytes=speed_limit_bytes,
-            sub_token=sub_token,
-            inbound_id=inbound_id,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
+    user_group_id = generate_uuid()
+    created_ids = []
+    profiles = []
     host = get_host(request)
     scheme = get_scheme(request)
-    sub_slug = (link.get("sub_token") or "").strip() or uid
+    try:
+        for index, inbound in enumerate(selected_inbounds):
+            # A user-supplied subscription token belongs to the first profile
+            # only; sharing it across multiple links would make lookups ambiguous.
+            profile_token = token_result if index == 0 else ""
+            uid, link = await make_link(
+                label=label,
+                limit_bytes=limit_bytes,
+                expires_at=expires_at,
+                note=str(body.get("note") or ""),
+                sub_id=str(body.get("sub_id") or "") or None,
+                protocol=inbound["protocol"],
+                fingerprint=inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
+                alpn=inbound.get("alpn") or "",
+                port=int(inbound.get("port") or DEFAULT_PORT),
+                ip_limit=ip_limit,
+                speed_limit_bytes=speed_limit_bytes,
+                sub_token=profile_token,
+                inbound_id=inbound["id"],
+                user_group_id=user_group_id,
+                custom_uid=custom_uid,
+            )
+            created_ids.append(uid)
+            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme))
+    except Exception as exc:
+        for created_id in created_ids:
+            await remove_link(created_id)
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.exception("Could not create all profiles for user %s", user_group_id)
+        raise HTTPException(status_code=503, detail="Could not create all selected user profiles.") from exc
+
+    first = profiles[0]
     return {
-        "user_id": uid,
-        "uuid": uid,
+        **first,
+        "user_id": user_group_id,
+        "user_group_id": user_group_id,
         "email": label,
-        **link,
-        "expired": False,
-        "vless_link": vless_link_for_link(link, uid, host),
-        "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
+        "custom_uid": custom_uid,
+        "profile_count": len(profiles),
+        "profiles": profiles,
     }
+
+
+@app.post("/api/users/{user_id}/inbounds")
+async def add_user_inbounds(user_id: str, request: Request, _=Depends(require_auth)):
+    body = await request.json()
+    inbound_ids = _parse_selected_inbound_ids(body)
+    selected_inbounds = await _load_selected_builtin_inbounds(inbound_ids)
+
+    async with LINKS_LOCK:
+        existing = {
+            uid: dict(link) for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        }
+    if not existing:
+        raise HTTPException(status_code=404, detail="User not found")
+    assigned = {str(link.get("inbound_id") or "") for link in existing.values()}
+    duplicates = [inbound_id for inbound_id in inbound_ids if inbound_id in assigned]
+    if duplicates:
+        raise HTTPException(status_code=409, detail="This user already has one or more selected Inbounds.")
+
+    base = next(iter(existing.values()))
+    host = get_host(request)
+    scheme = get_scheme(request)
+    created_ids = []
+    profiles = []
+    try:
+        for inbound in selected_inbounds:
+            uid, link = await make_link(
+                label=base.get("label") or "User",
+                limit_bytes=int(base.get("limit_bytes", 0) or 0),
+                expires_at=base.get("expires_at"),
+                note=base.get("note") or "",
+                sub_id=base.get("sub_id"),
+                protocol=inbound["protocol"],
+                fingerprint=inbound.get("fingerprint") or DEFAULT_FINGERPRINT,
+                alpn=inbound.get("alpn") or "",
+                port=int(inbound.get("port") or DEFAULT_PORT),
+                ip_limit=int(base.get("ip_limit", 0) or 0),
+                speed_limit_bytes=int(base.get("speed_limit_bytes", 0) or 0),
+                inbound_id=inbound["id"],
+                user_group_id=user_id,
+                custom_uid=base.get("custom_uid") or "",
+            )
+            created_ids.append(uid)
+            profiles.append(_profile_view(uid, dict(link), inbound, host, scheme))
+    except Exception as exc:
+        for created_id in created_ids:
+            await remove_link(created_id)
+        logger.exception("Could not add Inbounds to user %s", user_id)
+        raise HTTPException(status_code=503, detail="Could not add the selected Inbounds.") from exc
+
+    return {"ok": True, "user_id": user_id, "profiles": profiles}
+
+
+@app.delete("/api/users/{user_id}/inbounds/{inbound_id}")
+async def remove_user_inbound(user_id: str, inbound_id: str, _=Depends(require_auth)):
+    async with LINKS_LOCK:
+        matches = [
+            uid for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+            and str(link.get("inbound_id") or "") == inbound_id
+        ]
+        group_ids = [
+            uid for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ]
+    if not matches:
+        raise HTTPException(status_code=404, detail="User Inbound not found")
+    if len(group_ids) <= 1:
+        raise HTTPException(status_code=409, detail="A user must keep at least one Inbound. Delete the user to remove the final profile.")
+    for uid in matches:
+        await remove_link(uid)
+    return {"ok": True, "user_id": user_id, "removed_inbound": inbound_id}
 
 
 @app.patch("/api/users/{user_id}")
 async def update_user(user_id: str, request: Request, token=Depends(require_auth)):
-    return await update_link(user_id, request, token)
+    # A legacy single-profile user keeps its original update endpoint behavior.
+    async with LINKS_LOCK:
+        profile_ids = [
+            uid for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ]
+    if len(profile_ids) == 1 and profile_ids[0] == user_id:
+        return await update_link(user_id, request, token)
+    raise HTTPException(
+        status_code=400,
+        detail="Edit a selected protocol profile from the Users list. Inbound membership is managed separately.",
+    )
 
 
 @app.delete("/api/users/{user_id}")
 async def delete_user(user_id: str, token=Depends(require_auth)):
-    return await delete_link(user_id, token)
+    async with LINKS_LOCK:
+        profile_ids = [
+            uid for uid, link in LINKS.items()
+            if str(link.get("user_group_id") or uid) == user_id
+        ]
+    if not profile_ids and user_id in LINKS:
+        profile_ids = [user_id]
+    if not profile_ids:
+        raise HTTPException(status_code=404, detail="user not found")
+    for uid in profile_ids:
+        await remove_link(uid)
+    return {"ok": True, "deleted_user": user_id, "deleted_profiles": len(profile_ids)}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
