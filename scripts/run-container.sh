@@ -8,17 +8,28 @@ truthy() {
   esac
 }
 
+fail() {
+  printf 'WEBPROXY startup error: %s\n' "$*" >&2
+  exit 1
+}
+
+# Resolve one canonical public hostname for every generated link (Xray,
+# subscriptions and Telegram WEB Proxy). Do this even when WEB Proxy is
+# disabled or the MTProxy binary is unsupported on this architecture.
+PUBLIC_HOST=""
+if ! PUBLIC_HOST="$(python3 /app/scripts/detect-public-host.py 2>/dev/null)"; then
+  PUBLIC_HOST="${PUBLIC_HOSTNAME:-${WEBPROXY_PUBLIC_HOSTNAME:-}}"
+fi
+if [[ -n "$PUBLIC_HOST" ]]; then
+  export PUBLIC_HOSTNAME="$PUBLIC_HOST"
+fi
+
 # Telegram WEB Proxy starts automatically. Operators may explicitly opt out.
 WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"
 export WEBPROXY_ENABLED
 if ! truthy "$WEBPROXY_ENABLED"; then
   exec python main.py
 fi
-
-fail() {
-  printf 'WEBPROXY startup error: %s\n' "$*" >&2
-  exit 1
-}
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
   printf 'WEBPROXY notice: the official MTProxy backend requires x86_64; starting the panel without Telegram WEB Proxy.\n' >&2
@@ -28,7 +39,7 @@ fi
 [[ -x /usr/local/bin/tproxy-server ]] || fail "the Telegram WEB relay binary is missing."
 [[ -x /usr/local/bin/mtproto-proxy ]] || fail "the official MTProxy backend binary is missing."
 
-if ! PUBLIC_HOST="$(python3 /app/scripts/detect-public-host.py)"; then
+if [[ -z "$PUBLIC_HOST" ]]; then
   printf 'WEBPROXY notice: no public hostname was supplied by this hosting platform; starting the panel without Telegram WEB Proxy.\n' >&2
   export WEBPROXY_ENABLED=0
   exec python main.py
@@ -145,6 +156,18 @@ with os.fdopen(fd, "wb") as handle:
 PY
 fi
 chmod 600 "$PROFILE_FILE" "$TOKEN_KEY"
+
+# MTProxy must know the public egress address when the container is behind
+# 1:1 NAT; otherwise clients may handshake successfully but every stream stalls.
+if ! WEBPROXY_NAT_INFO="$(bash /app/scripts/detect-mtproxy-nat.sh)"; then
+  fail "could not determine the MTProxy NAT mapping; set WEBPROXY_NAT_INFO=local-ip:public-ip if outbound IP probes are blocked."
+fi
+export WEBPROXY_NAT_INFO
+if [[ -n "$WEBPROXY_NAT_INFO" ]]; then
+  printf 'MTProxy NAT mapping configured: %s\n' "$WEBPROXY_NAT_INFO"
+else
+  printf 'MTProxy NAT mapping: not required (direct public IPv4 route).\n'
+fi
 
 # Read the client-facing secrets without printing them to deployment logs.
 mapfile -t PROFILE_SECRETS < <(python3 - "$PROFILE_FILE" <<'PY'
@@ -295,8 +318,9 @@ start_mtproxy() {
   load_profile_secrets || return 1
   local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
   for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
-  args+=(--aes-pwd "$PROXY_SECRET_FILE" -M 1 -c 512 -C 512 "$PROXY_CONFIG_FILE")
+  args+=(--aes-pwd "$PROXY_SECRET_FILE" -M 1 -c 512 -C 512)
   if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
+  args+=("$PROXY_CONFIG_FILE")
   local startup_log="/tmp/omid-mtproxy-startup.log"
   : > "$startup_log"
   chmod 600 "$startup_log"
