@@ -492,8 +492,12 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         configs = [line for line in lines if not line.startswith("socks5://")]
         self.assertEqual(len(metadata), 2)
         self.assertEqual(len(configs), 2)
-        self.assertIn("First-ID-5090", unquote(urlsplit(metadata[0]).fragment))
-        self.assertIn("Second-ID-5090", unquote(urlsplit(metadata[1]).fragment))
+        first_remark = unquote(urlsplit(metadata[0]).fragment)
+        second_remark = unquote(urlsplit(metadata[1]).fragment)
+        self.assertIn("Username: First subscription user", first_remark)
+        self.assertIn("Username: Second subscription user", second_remark)
+        self.assertNotIn("First-ID-5090", first_remark)
+        self.assertNotIn("Second-ID-5090", second_remark)
 
     def test_build_vless_remark_uses_user_name_without_omid_prefix(self):
         link = {
