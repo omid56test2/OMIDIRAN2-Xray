@@ -83,7 +83,7 @@ Object.assign(OMID_EN_TO_FA,{
   "Optional · generated automatically if empty":"اختیاری · در صورت خالی بودن خودکار ساخته می‌شود",
   "Client UUID":"UUID کلاینت",
   "32 hex characters or standard UUID":"۳۲ نویسه هگز یا UUID استاندارد",
-  "Leave empty to generate automatically. One UUID is shared by this User across selected Inbounds.":"برای تولید خودکار خالی بگذارید. یک UUID بین تمام اینباندهای انتخاب‌شدهٔ این کاربر مشترک خواهد بود.",
+  "Leave empty for automatic generation. VLESS / VMess use it as the client ID; Trojan / Shadowsocks use it as the password. It is shared across this User’s selected Inbounds.":"برای تولید خودکار خالی بگذارید. VLESS و VMess از آن به‌عنوان شناسهٔ کلاینت و Trojan و Shadowsocks به‌عنوان رمز استفاده می‌کنند. این مقدار بین اینباندهای انتخاب‌شدهٔ کاربر مشترک است.",
   "Xray Stats Tag":"برچسب آمار Xray",
   "Statistics label only; it does not change the Client UUID or connection credential.":"این مقدار فقط شناسهٔ آمار است و UUID یا اطلاعات اتصال را تغییر نمی‌دهد.",
   "Optional internal note":"یادداشت داخلی اختیاری",
