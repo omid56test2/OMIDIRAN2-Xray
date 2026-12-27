@@ -89,8 +89,10 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_telegram_webproxy_is_fifth_system_inbound_not_an_xray_profile(self):
+        main.INBOUNDS.pop(main.WEBPROXY_INBOUND_ID, None)
         changed = main.ensure_telegram_webproxy_inbound(main.INBOUNDS)
         self.assertTrue(changed)
+        self.assertFalse(main.ensure_telegram_webproxy_inbound(main.INBOUNDS))
         inbound = main.INBOUNDS[main.WEBPROXY_INBOUND_ID]
         self.assertEqual(inbound["protocol"], "telegram-webproxy")
         self.assertEqual(inbound["runtime_mode"], "telegram-tproxy-server")
