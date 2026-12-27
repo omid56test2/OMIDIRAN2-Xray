@@ -124,7 +124,10 @@ disablement, deletion, and quota exhaustion close that user's active sessions.
 Web Proxy uplink/downlink bytes (including the initial 64-byte client
 handshake) are attributed once to the logical user's primary profile, with
 separate upload/download counters, so the existing aggregate per-user quota
-check can stop a session when the account limit is reached.
+check can stop a session when the account limit is reached. Upload, download,
+and handshake bytes also pass through the same logical-user Token Bucket used
+by the Xray WebSocket relays, so a configured per-user speed limit is shared
+across the user's selected Inbounds and Telegram Web Proxy.
 
 The native relay bounds resource use at both levels: at most 512 live sessions
 globally and 8 per logical user; at most 64 streams per session; 8 MiB queued
