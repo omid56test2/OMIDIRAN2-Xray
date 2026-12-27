@@ -186,6 +186,8 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('chmod 711 "$WEBPROXY_DIR"', self.script)
         self.assertIn('chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
         self.assertIn('args=(/usr/local/bin/mtproto-proxy -u nobody', self.script)
+        self.assertIn('MTProxy exited during startup', self.script)
+        self.assertIn('sed -E \'s/[[:xdigit:]]{32,}/[redacted-hex]/g\'', self.script)
 
     def test_gateway_hides_access_uris_and_preserves_websocket_upgrade(self):
         self.assertIn("access_log off;", self.script)
