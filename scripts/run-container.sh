@@ -69,7 +69,7 @@ chmod 700 "$WEBPROXY_DIR"
 SUPERVISOR_PID_FILE="$WEBPROXY_DIR/supervisor.pid"
 RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"
 RELOAD_STATUS_FILE="$WEBPROXY_DIR/reload.status"
-printf '%s\\n' "$" > "$SUPERVISOR_PID_FILE"
+printf '%s\n' "$" > "$SUPERVISOR_PID_FILE"
 chmod 600 "$SUPERVISOR_PID_FILE"
 
 # Create a bootstrap profile on the first run. Later panel releases will
@@ -258,7 +258,8 @@ cleanup() {
     if [[ -n "$pid" ]]; then wait "$pid" 2>/dev/null || true; fi
   done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
 # Keep the panel private. Nginx is the only container listener exposed to the
 # hosting ingress; it forwards all requests through tproxy-server.
@@ -292,9 +293,9 @@ PY
 start_mtproxy() {
   load_profile_secrets || return 1
   local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
-  for secret in "$@PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
+  for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
   args+=(--aes-pwd "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE" -M 1 -C 4096)
-  if [[ -n "$@WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
+  if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
   "${args[@]}" >/dev/null 2>&1 &
   MTPROXY_PID=$!
   sleep 1
@@ -353,22 +354,6 @@ reload_webproxy_services() {
   return 0
 }
 
-APP_PID=""
-MTPROXY_PID=""
-RELAY_PID=""
-NGINX_PID=""
-cleanup() {
-  for pid in "$NGINX_PID" "$RELAY_PID" "$MTPROXY_PID" "$APP_PID"; do
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      kill -TERM "$pid" 2>/dev/null || true
-    fi
-  done
-  for pid in "$NGINX_PID" "$RELAY_PID" "$MTPROXY_PID" "$APP_PID"; do
-    if [[ -n "$pid" ]]; then wait "$pid" 2>/dev/null || true; fi
-  done
-}
-trap cleanup EXIT
-trap 'exit 0' INT TERM
 reload_requested=0
 handle_reload() { reload_requested=1; }
 trap handle_reload USR1
