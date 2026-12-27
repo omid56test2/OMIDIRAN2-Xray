@@ -42,7 +42,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn('id="nl-client-uuid"', DASHBOARD_HTML)
         self.assertIn('Client UUID', DASHBOARD_HTML)
         self.assertIn('Xray Stats Tag', DASHBOARD_HTML)
-        self.assertIn('Leave empty to generate automatically.', DASHBOARD_HTML)
+        self.assertIn('Leave empty for automatic generation.', DASHBOARD_HTML)
         self.assertIn('inbound_ids,email:label,custom_uid,client_uuid,limit_value:val||0', DASHBOARD_HTML)
         start = DASHBOARD_HTML.index('<div class="cp-body cp-user-create">')
         end = DASHBOARD_HTML.index('<div class="cfg-grid" id="links-grid">', start)
