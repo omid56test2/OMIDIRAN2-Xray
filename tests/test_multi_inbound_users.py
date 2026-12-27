@@ -1,7 +1,9 @@
 """Integration tests for the fixed Inbounds and multi-profile Users API."""
 from __future__ import annotations
 
+import base64
 import json
+import re
 import unittest
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
@@ -141,6 +143,82 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         for item in inbounds["inbounds"]:
             self.assertEqual(item["users_count"], 1)
             self.assertTrue(item["readonly"])
+
+    async def test_custom_client_uuid_is_shared_across_profiles_and_used_as_client_credential(self):
+        raw_uuid = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
+        expected_uuid = "a1b2c3d4-e5f6-0718-293a-4b5c6d7e8f90"
+        created = await main.create_user(make_request({
+            "inbound_ids": list(BUILTIN_INBOUND_IDS),
+            "email": "Custom UUID user",
+            "client_uuid": raw_uuid,
+        }))
+
+        self.assertEqual(created["client_uuid"], expected_uuid)
+        profiles = created["profiles"]
+        self.assertEqual({profile["client_uuid"] for profile in profiles}, {expected_uuid})
+
+        by_protocol = {profile["protocol"]: profile for profile in profiles}
+        self.assertEqual(urlsplit(by_protocol["vless-ws"]["client_link"]).username, expected_uuid)
+
+        vmess_payload = by_protocol["vmess-ws"]["client_link"].split("://", 1)[1]
+        vmess_data = json.loads(base64.b64decode(vmess_payload).decode("utf-8"))
+        self.assertEqual(vmess_data["id"], expected_uuid)
+
+        trojan_url = urlsplit(by_protocol["trojan-ws"]["client_link"])
+        self.assertEqual(trojan_url.password, expected_uuid)
+        self.assertEqual(main.LINKS[by_protocol["trojan-ws"]["uuid"]]["password"], expected_uuid)
+
+        ss_payload = by_protocol["shadowsocks-ws"]["client_link"].split("://", 1)[1].split("@", 1)[0]
+        ss_payload += "=" * (-len(ss_payload) % 4)
+        self.assertEqual(base64.b64decode(ss_payload).decode("utf-8"), "aes-256-gcm:" + expected_uuid)
+        self.assertEqual(main.LINKS[by_protocol["shadowsocks-ws"]["uuid"]]["ss_password"], expected_uuid)
+
+        new_profile = await main.add_user_inbounds(
+            created["user_id"],
+            make_request({"inbound_ids": ["builtin-vless-ws"]}),
+        )
+        self.assertEqual(new_profile["profiles"][0]["client_uuid"], expected_uuid)
+
+    async def test_client_uuid_is_auto_generated_when_empty_and_validated_when_supplied(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-vmess-ws"],
+            "email": "Auto UUID user",
+            "client_uuid": "",
+        }))
+        generated = created["client_uuid"]
+        self.assertRegex(generated, r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+        self.assertEqual({profile["client_uuid"] for profile in created["profiles"]}, {generated})
+
+        with self.assertRaises(HTTPException) as invalid:
+            await main.create_user(make_request({
+                "inbound_ids": ["builtin-vless-ws"],
+                "email": "Invalid UUID user",
+                "client_uuid": "not-a-uuid",
+            }))
+        self.assertEqual(invalid.exception.status_code, 400)
+
+    async def test_client_uuid_must_be_unique_within_each_inbound(self):
+        shared_uuid = "123456781234123412341234567890ab"
+        first = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "First UUID",
+            "client_uuid": shared_uuid,
+        }))
+        # The same client UUID is valid in a different Inbound.
+        second = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vmess-ws"],
+            "email": "Second UUID",
+            "client_uuid": shared_uuid,
+        }))
+        self.assertEqual(first["client_uuid"], second["client_uuid"])
+
+        with self.assertRaises(HTTPException) as duplicate:
+            await main.create_user(make_request({
+                "inbound_ids": ["builtin-vless-ws"],
+                "email": "Duplicate UUID",
+                "client_uuid": shared_uuid,
+            }))
+        self.assertEqual(duplicate.exception.status_code, 409)
 
     async def test_shared_user_settings_propagate_to_all_profiles(self):
         created = await main.create_user(make_request({
