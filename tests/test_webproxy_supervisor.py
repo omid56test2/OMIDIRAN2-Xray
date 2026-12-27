@@ -18,7 +18,7 @@ class WebProxySupervisorPidTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             proc_root = Path(temporary)
             self._write_cmdline(
-                proc_root, 1, b"/bin/bash\\0/usr/local/bin/run-container.sh\\0"
+                proc_root, 1, b"/bin/bash\0/usr/local/bin/run-container.sh\0"
             )
             self.assertEqual(
                 main._verified_webproxy_supervisor_pid("1", proc_root=proc_root),
@@ -28,7 +28,7 @@ class WebProxySupervisorPidTests(unittest.TestCase):
     def test_pid_one_is_rejected_when_it_is_not_our_entrypoint(self):
         with tempfile.TemporaryDirectory() as temporary:
             proc_root = Path(temporary)
-            self._write_cmdline(proc_root, 1, b"/sbin/init\\0")
+            self._write_cmdline(proc_root, 1, b"/sbin/init\0")
             with self.assertRaisesRegex(RuntimeError, "does not match"):
                 main._verified_webproxy_supervisor_pid(1, proc_root=proc_root)
 
