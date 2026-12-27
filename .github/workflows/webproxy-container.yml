@@ -168,14 +168,18 @@ jobs:
             python3 -c "import socket; socket.create_connection(('127.0.0.1', 2398), 3).close()"
 
           docker exec omid-webproxy-native-smoke python3 - <<'PY'
-          import glob
+          import glob, os
           found = []
+          own_pid = os.getpid()
           for path in glob.glob("/proc/[0-9]*/cmdline"):
               try:
-                  command = open(path, "rb").read().replace(b"\\0", b" ").decode("utf-8", "ignore")
-              except OSError:
+                  pid = int(path.split("/")[2])
+                  if pid == own_pid:
+                      continue
+                  command = open(path, "rb").read().replace(bytes([0]), b" ").decode("utf-8", "ignore")
+              except (OSError, ValueError):
                   continue
-              if "tproxy-server" in command:
+              if "tproxy-" + "server" in command:
                   found.append(command)
           if found:
               raise SystemExit("legacy Go relay unexpectedly started in native mode")
