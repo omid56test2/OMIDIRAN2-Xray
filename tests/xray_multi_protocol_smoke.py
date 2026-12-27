@@ -138,15 +138,12 @@ def main() -> None:
             10002,
             "/vmess-smoke",
             {
-                "vnext": [{
-                    "address": "127.0.0.1",
-                    "port": 10002,
-                    "users": [{
-                        "id": "b831381d-6324-4d53-ad4f-8cda48b30812",
-                        "alterId": 0,
-                        "security": "auto",
-                    }],
-                }]
+                # Xray 26.12.22 removed the legacy settings.vnext structure.
+                "address": "127.0.0.1",
+                "port": 10002,
+                "id": "b831381d-6324-4d53-ad4f-8cda48b30812",
+                "security": "auto",
+                "email": "omid-smoke-vmess",
             },
             11080,
         )
