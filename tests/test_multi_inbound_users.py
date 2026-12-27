@@ -419,7 +419,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(lines), 5)
         self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
         metadata = unquote(urlsplit(lines[0]).fragment)
-        self.assertIn("Username: Subscription user", metadata)
+        self.assertTrue(metadata.startswith("Subscription user | 📊"))
+        self.assertFalse(metadata.startswith("Username: "))
         self.assertNotIn("Subscription-ID-5090", metadata)
         self.assertIn("📊", metadata)
         self.assertIn("/1.00 GB", metadata)
@@ -467,7 +468,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         remark = unquote(urlsplit(link).fragment)
         self.assertEqual(
             remark,
-            "Username: Username Example | 📊512 B/1.0 KB | ⏳2D",
+            "Username Example | 📊512 B/1.0 KB | ⏳2D",
         )
         self.assertNotIn("Telegram-ID-IRAN5090", remark)
 
@@ -494,8 +495,10 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(configs), 2)
         first_remark = unquote(urlsplit(metadata[0]).fragment)
         second_remark = unquote(urlsplit(metadata[1]).fragment)
-        self.assertIn("Username: First subscription user", first_remark)
-        self.assertIn("Username: Second subscription user", second_remark)
+        self.assertTrue(first_remark.startswith("First subscription user | 📊"))
+        self.assertTrue(second_remark.startswith("Second subscription user | 📊"))
+        self.assertFalse(first_remark.startswith("Username: "))
+        self.assertFalse(second_remark.startswith("Username: "))
         self.assertNotIn("First-ID-5090", first_remark)
         self.assertNotIn("Second-ID-5090", second_remark)
 
