@@ -82,6 +82,54 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         main.connections.clear()
         main.connections.update(self.original_connections)
 
+    async def test_default_vip_user_is_renamed_and_has_all_four_inbounds(self):
+        original_flag = main._default_link_created
+        main._default_link_created = False
+        try:
+            await main.ensure_default_link()
+            ensure_builtin_inbounds(main.INBOUNDS, main.LINKS)
+            await main.ensure_default_user_profiles()
+
+            defaults = [
+                (uid, profile) for uid, profile in main.LINKS.items()
+                if profile.get("is_default")
+            ]
+            self.assertEqual(len(defaults), 1)
+            default_uid, _default_profile = defaults[0]
+            group_id = str(main.LINKS[default_uid].get("user_group_id") or default_uid)
+            profiles = {
+                uid: profile for uid, profile in main.LINKS.items()
+                if str(profile.get("user_group_id") or uid) == group_id
+            }
+
+            self.assertEqual(len(profiles), 4)
+            self.assertEqual(
+                {profile.get("inbound_id") for profile in profiles.values()},
+                set(BUILTIN_INBOUND_IDS),
+            )
+            self.assertEqual(
+                {profile.get("label") for profile in profiles.values()},
+                {main.DEFAULT_USER_LABEL},
+            )
+            self.assertEqual(
+                {profile.get("client_uuid") for profile in profiles.values()},
+                {main.DEFAULT_USER_CLIENT_ID},
+            )
+            self.assertEqual(
+                {
+                    main._profile_client_credential(uid, profile)
+                    for uid, profile in profiles.items()
+                },
+                {main.DEFAULT_USER_CLIENT_ID},
+            )
+
+            # Startup provisioning is idempotent and must not add duplicates.
+            before = set(main.LINKS)
+            await main.ensure_default_user_profiles()
+            self.assertEqual(set(main.LINKS), before)
+        finally:
+            main._default_link_created = original_flag
+
     async def test_one_logical_user_can_own_all_four_inbounds(self):
         created = await main.create_user(make_request({
             "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
