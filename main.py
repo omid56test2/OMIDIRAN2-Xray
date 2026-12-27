@@ -947,6 +947,8 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
             # both the Relay and MTProxy children acknowledge the reload.
             await sync_webproxy_profile_file(reload_runtime=True)
             await save_state()
+            if webproxy_native_enabled() and not assigned:
+                await _drop_native_webproxy_user(user_id, "webproxy_unassigned")
         except Exception as exc:
             # Restore the actual pre-operation state. Keep this snapshot
             # separate from the newly generated assignment so failed creates
@@ -3596,7 +3598,11 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
     ready = await webproxy_runtime_ready() if configured else False
     desired_enabled = bool(webproxy_inbound.get("enabled", True))
     webproxy_active = desired_enabled and configured and ready
-    internal_port = int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080)
+    internal_port = (
+        int(os.environ.get("WEBPROXY_APP_PORT", "8100") or 8100)
+        if webproxy_native_enabled()
+        else int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080)
+    )
     result.append({
         **webproxy_inbound,
         "id": WEBPROXY_INBOUND_ID,
@@ -3620,8 +3626,12 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
         "active_users": sum(1 for user in webproxy_users if user["active"]),
         "readonly": True,
         "managed_by_system": True,
-        "runtime_mode": "telegram-tproxy-server",
-        "runtime_note": "Official Telegram WEB relay with a private MTProxy backend. Its profile is separate from Xray subscriptions.",
+        "runtime_mode": "fastapi-native-mtproxy-bridge" if webproxy_native_enabled() else "telegram-tproxy-server",
+        "runtime_note": (
+            "In-process FastAPI relay with per-user secret translation and one private MTProxy backend."
+            if webproxy_native_enabled()
+            else "Official Telegram WEB relay with a private MTProxy backend. Its profile is separate from Xray subscriptions."
+        ),
     })
 
     return {
@@ -3667,6 +3677,9 @@ async def update_inbound(inbound_id: str, request: Request, _=Depends(require_au
             await sync_webproxy_profile_file(reload_runtime=True)
         elif enabled:
             raise RuntimeError("Telegram Web Proxy relay is not ready.")
+        if webproxy_native_enabled() and not enabled and NATIVE_TWP_REGISTRY is not None:
+            for active_user_id in await NATIVE_TWP_REGISTRY.users():
+                await _drop_native_webproxy_user(active_user_id, "webproxy_inbound_disabled")
     except Exception as exc:
         async with INBOUNDS_LOCK:
             INBOUNDS[WEBPROXY_INBOUND_ID]["enabled"] = previous_enabled
