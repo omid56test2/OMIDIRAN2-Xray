@@ -150,6 +150,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("public_host.py", self.workflow)
         self.assertIn("http://127.0.0.1:8081/readyz", self.workflow)
         self.assertIn("http://127.0.0.1:8888/stats", self.workflow)
+        self.assertIn("127.0.0.1:2398", self.workflow)
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
@@ -228,6 +229,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('chmod 600 "$PROXY_SECRET_FILE" "$PROXY_CONFIG_FILE"', self.script)
         self.assertIn('args=(/usr/local/bin/mtproto-proxy -u nobody', self.script)
         self.assertIn('-M 1 -c 512 -C 512)', self.script)
+        self.assertIn('args+=(--http-stats --aes-pwd "$PROXY_SECRET_FILE"', self.script)
         self.assertIn('args+=(--nat-info "$WEBPROXY_NAT_INFO")', self.script)
         self.assertIn('args+=("$PROXY_CONFIG_FILE")', self.script)
         self.assertLess(
