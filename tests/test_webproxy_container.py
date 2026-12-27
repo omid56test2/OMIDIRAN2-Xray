@@ -55,6 +55,24 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "my-app-ywze.go.altare.global")
 
+        # Altare may expose its regional node URL through ALTARE_URL.
+        # Never mistake that internal hostname/port for the public app domain.
+        env = {"PATH": os.environ.get("PATH", ""), "ALTARE_URL": "https://nl-ams05.altare.global:28943"}
+        result = subprocess.run(
+            [sys.executable, str(HOST_DETECTOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "omid-iran.go.altare.global")
+
+        env = {"PATH": os.environ.get("PATH", ""), "ALTARE_PUBLIC_DOMAIN": "custom.go.altare.global"}
+        result = subprocess.run(
+            [sys.executable, str(HOST_DETECTOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "custom.go.altare.global")
+
         env = {"PATH": os.environ.get("PATH", ""), "RAILWAY_PUBLIC_DOMAIN": "panel.example.up.railway.app"}
         result = subprocess.run(
             [sys.executable, str(HOST_DETECTOR)],
