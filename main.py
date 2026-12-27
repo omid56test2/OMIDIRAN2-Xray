@@ -1640,10 +1640,19 @@ async def api_login(request: Request):
     ip = client_ip(request)
     username = str(body.get("username", "")).strip()
     password = str(body.get("password", ""))
-    if username != AUTH["username"] or hash_password(password) != AUTH["password_hash"]:
+    async with AUTH_LOCK:
+        stored_username = str(AUTH["username"])
+        stored_hash = str(AUTH["password_hash"])
+        if (
+            not hmac.compare_digest(username, stored_username)
+            or not hmac.compare_digest(hash_password(password), stored_hash)
+        ):
+            token = None
+        else:
+            token = await create_session()
+    if token is None:
         log_activity("auth", f"Failed login attempt from {ip}", "err")
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    token = await create_session()
     log_activity("auth", f"Successful panel login from {ip}", "ok")
     resp = JSONResponse({"ok": True})
     resp.set_cookie(SESSION_COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
@@ -1716,27 +1725,15 @@ async def api_change_credentials(request: Request, token=Depends(require_auth)):
     resp.set_cookie(SESSION_COOKIE, fresh_token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
     return resp
 
-# Backward-compatible endpoint for older UI builds.
+# The old password-only endpoint is retired. Keeping it as an explicit
+# Gone response prevents older dashboard code from bypassing current-username
+# verification and the new credential policy.
 @app.post("/api/change-password")
-async def api_change_password_legacy(request: Request, token=Depends(require_auth)):
-    body = await request.json()
-    body["new_username"] = ""
-    return await api_change_credentials_from_legacy(body, token)
-
-async def api_change_credentials_from_legacy(body: dict, token: str):
-    current_password = str(body.get("current_password", ""))
-    if hash_password(current_password) != AUTH["password_hash"]:
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-    new = str(body.get("new_password", ""))
-    if len(new) < 4:
-        raise HTTPException(status_code=400, detail="New password must be at least 4 characters")
-    AUTH["password_hash"] = hash_password(new)
-    fresh_token = await create_session()
-    await save_state()
-    log_activity("auth", "Panel password changed", "ok")
-    resp = JSONResponse({"ok": True, "username": AUTH["username"]})
-    resp.set_cookie(SESSION_COOKIE, fresh_token, max_age=SESSION_TTL, httponly=True, samesite="lax", path="/")
-    return resp
+async def api_change_password_legacy(_request: Request, _token=Depends(require_auth)):
+    raise HTTPException(
+        status_code=410,
+        detail="This endpoint is retired. Use /api/change-credentials with your current and new username and password.",
+    )
 
 # ── Stats ─────────────────────────────────────────────────────────────────────
 @app.get("/stats")
@@ -1889,18 +1886,17 @@ async def get_connections(_=Depends(require_auth)):
     so a reconnect cannot make the displayed account consumption move backwards.
     """
     async with LINKS_LOCK:
+        # Capture usage counters and session entries together. Relay quota updates
+        # also acquire LINKS_LOCK, so the account-usage part of this response is a
+        # detached snapshot that cannot be changed halfway through aggregation.
         link_snapshot = {key: dict(value) for key, value in LINKS.items()}
+        connection_snapshot = [
+            (str(conn_id), dict(value))
+            for conn_id, value in list(connections.items())
+            if isinstance(value, dict)
+        ]
     async with INBOUNDS_LOCK:
         inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
-
-    # Connection entries are mutated only between await points in the event loop.
-    # Take detached records before calculating summaries so the response is one
-    # consistent in-memory view even if this endpoint is later moved to threads.
-    connection_snapshot = [
-        (str(conn_id), dict(value))
-        for conn_id, value in list(connections.items())
-        if isinstance(value, dict)
-    ]
 
     def safe_nonnegative_int(value) -> int:
         try:
