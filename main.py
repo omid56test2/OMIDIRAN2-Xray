@@ -580,6 +580,7 @@ PROTOCOLS = (
     "vless-ws", "vless-xhttp-packet-up", "vless-xhttp-stream-up",
     "vmess-ws", "vmess-xhttp-packet-up", "vmess-xhttp-stream-up",
     "trojan-ws", "trojan-xhttp-packet-up", "trojan-xhttp-stream-up",
+    "shadowsocks-ws",
 )
 DEFAULT_PROTOCOL = "vless-ws"
 
