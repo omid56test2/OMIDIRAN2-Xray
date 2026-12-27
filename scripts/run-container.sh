@@ -27,6 +27,8 @@ fi
 # Telegram WEB Proxy starts automatically. Operators may explicitly opt out.
 WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"
 export WEBPROXY_ENABLED
+WEBPROXY_NATIVE_RELAY="${WEBPROXY_NATIVE_RELAY:-0}"
+export WEBPROXY_NATIVE_RELAY
 if ! truthy "$WEBPROXY_ENABLED"; then
   exec python main.py
 fi
@@ -36,7 +38,9 @@ if [[ "$(uname -m)" != "x86_64" ]]; then
   export WEBPROXY_ENABLED=0
   exec python main.py
 fi
-[[ -x /usr/local/bin/tproxy-server ]] || fail "the Telegram WEB relay binary is missing."
+if ! truthy "$WEBPROXY_NATIVE_RELAY"; then
+  [[ -x /usr/local/bin/tproxy-server ]] || fail "the Telegram WEB relay binary is missing."
+fi
 [[ -x /usr/local/bin/mtproto-proxy ]] || fail "the official MTProxy backend binary is missing."
 
 if [[ -z "$PUBLIC_HOST" ]]; then
@@ -62,6 +66,7 @@ CONFIG_FILE="$WEBPROXY_DIR/config.json"
 TOKEN_KEY="$WEBPROXY_DIR/token.key"
 PROXY_SECRET_FILE="$WEBPROXY_DIR/proxy-secret"
 PROXY_CONFIG_FILE="$WEBPROXY_DIR/proxy-multi.conf"
+BACKEND_SECRET_FILE="$WEBPROXY_DIR/backend-secret"
 
 [[ "$MAX_PROFILES" =~ ^[0-9]+$ ]] && (( MAX_PROFILES >= 1 && MAX_PROFILES <= 4096 )) || fail "WEBPROXY_MAX_PROFILES must be between 1 and 4096."
 case "$CARRIER_MODE" in
@@ -72,6 +77,25 @@ esac
 umask 077
 mkdir -p "$WEBPROXY_DIR" /run/nginx
 chmod 700 "$WEBPROXY_DIR"
+
+# Native mode exposes exactly one fixed private MTProxy credential to the
+# backend. User-specific secrets are verified and translated by FastAPI.
+if truthy "$WEBPROXY_NATIVE_RELAY"; then
+  if [[ ! -s "$BACKEND_SECRET_FILE" ]]; then
+    python3 - "$BACKEND_SECRET_FILE" <<'PY'
+import os, secrets, sys
+path = sys.argv[1]
+value = secrets.token_hex(16) + "\\n"
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w", encoding="ascii") as handle:
+    handle.write(value)
+    handle.flush()
+    os.fsync(handle.fileno())
+PY
+  fi
+  chmod 600 "$BACKEND_SECRET_FILE"
+  export WEBPROXY_BACKEND_SECRET_FILE="$BACKEND_SECRET_FILE"
+fi
 
 SUPERVISOR_PID_FILE="$WEBPROXY_DIR/supervisor.pid"
 RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"
@@ -315,9 +339,15 @@ PY
 }
 
 start_mtproxy() {
-  load_profile_secrets || return 1
   local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
-  for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
+  if truthy "$WEBPROXY_NATIVE_RELAY"; then
+    BACKEND_SECRET="$(tr -d '\\r\\n' < "$BACKEND_SECRET_FILE")"
+    [[ "$BACKEND_SECRET" =~ ^[[:xdigit:]]{32}$ ]] || return 1
+    args+=(-S "$BACKEND_SECRET")
+  else
+    load_profile_secrets || return 1
+    for secret in "${PROFILE_SECRETS[@]}"; do args+=(-S "$secret"); done
+  fi
   args+=(--http-stats --aes-pwd "$PROXY_SECRET_FILE" -M 1 -c 512 -C 512)
   if [[ -n "${WEBPROXY_NAT_INFO:-}" ]]; then args+=(--nat-info "$WEBPROXY_NAT_INFO"); fi
   args+=("$PROXY_CONFIG_FILE")
@@ -396,7 +426,18 @@ handle_reload() { reload_requested=1; }
 trap handle_reload USR1
 
 if ! start_mtproxy; then fail "the official MTProxy backend exited during startup."; fi
-if ! start_relay; then fail "the Telegram WEB relay did not become ready."; fi
+if truthy "$WEBPROXY_NATIVE_RELAY"; then
+  printf 'Telegram WEB proxy: native FastAPI relay with one fixed private MTProxy backend.\\n'
+else
+  if ! start_relay; then fail "the Telegram WEB relay did not become ready."; fi
+fi
+
+NATIVE_ROOT_UPSTREAM="$RELAY_PORT"
+NATIVE_API_UPSTREAM="$RELAY_PORT"
+if truthy "$WEBPROXY_NATIVE_RELAY"; then
+  NATIVE_ROOT_UPSTREAM="$APP_PORT"
+  NATIVE_API_UPSTREAM="$APP_PORT"
+fi
 
 rm -f /etc/nginx/sites-enabled/default
 cat > /run/nginx/proxy-common.conf <<EOF
@@ -427,7 +468,7 @@ map \$http_x_forwarded_for \$webproxy_client_ip {
 # bootstrap and authenticated transport API are sent through the relay.
 map \$arg_bridge \$webproxy_root_upstream {
     default 127.0.0.1:$APP_PORT;
-    ~.+ 127.0.0.1:$RELAY_PORT;
+    ~.+ 127.0.0.1:$NATIVE_ROOT_UPSTREAM;
 }
 server {
     listen 0.0.0.0:$PUBLIC_PORT default_server;
@@ -444,7 +485,7 @@ server {
 
     # The reference relay owns these same-origin carrier endpoints.
     location ^~ /api/v1/ {
-        proxy_pass http://127.0.0.1:$RELAY_PORT;
+        proxy_pass http://127.0.0.1:$NATIVE_API_UPSTREAM;
         include /run/nginx/proxy-common.conf;
     }
 
