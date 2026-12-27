@@ -887,13 +887,13 @@ async def webproxy_runtime_ready() -> bool:
         try:
             _webproxy_signing_key()
             _webproxy_backend_secret_bytes()
-            backend_port = int(os.environ.get("WEBPROXY_BACKEND_PORT", "2398") or 2398)
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection("127.0.0.1", backend_port), timeout=2.0
+            if http_client is None:
+                return False
+            stats_port = int(os.environ.get("WEBPROXY_STATS_PORT", "8888") or 8888)
+            response = await http_client.get(
+                f"http://127.0.0.1:{stats_port}/stats", timeout=2.0
             )
-            writer.close()
-            await writer.wait_closed()
-            return True
+            return response.status_code == 200
         except Exception:
             return False
     if http_client is None:
