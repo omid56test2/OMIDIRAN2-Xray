@@ -150,7 +150,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("public_host.py", self.workflow)
         self.assertIn("http://127.0.0.1:8081/readyz", self.workflow)
         self.assertIn("http://127.0.0.1:8888/stats", self.workflow)
-        self.assertIn("127.0.0.1:2398", self.workflow)
+        self.assertIn("socket.create_connection(('127.0.0.1', 2398), 3)", self.workflow)
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
