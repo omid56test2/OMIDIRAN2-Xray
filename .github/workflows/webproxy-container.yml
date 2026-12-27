@@ -125,8 +125,8 @@ jobs:
           {
             echo "### Published container image"
             echo
-            echo "- Immutable: `${IMAGE}:${IMMUTABLE_TAG}`"
-            echo "- Preview: `${IMAGE}:local-preview`"
+            echo "- Immutable: ${IMAGE}:${IMMUTABLE_TAG}"
+            echo "- Preview: ${IMAGE}:local-preview"
             echo
             echo "Both tags point to the Docker image that passed the tests and smoke test above."
           } >> "${GITHUB_STEP_SUMMARY}"
