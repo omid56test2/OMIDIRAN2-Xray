@@ -8,9 +8,10 @@ truthy() {
   esac
 }
 
-# Keep the existing single-process startup unchanged until an operator
-# explicitly enables the Telegram WEB relay in the deployment environment.
-if ! truthy "${WEBPROXY_ENABLED:-0}"; then
+# Telegram WEB Proxy starts automatically. Operators may explicitly opt out.
+WEBPROXY_ENABLED="${WEBPROXY_ENABLED:-1}"
+export WEBPROXY_ENABLED
+if ! truthy "$WEBPROXY_ENABLED"; then
   exec python main.py
 fi
 
@@ -19,13 +20,20 @@ fail() {
   exit 1
 }
 
-[[ "$(uname -m)" == "x86_64" ]] || fail "the official MTProxy backend currently requires an x86_64 runtime."
+if [[ "$(uname -m)" != "x86_64" ]]; then
+  printf 'WEBPROXY notice: the official MTProxy backend requires x86_64; starting the panel without Telegram WEB Proxy.\n' >&2
+  export WEBPROXY_ENABLED=0
+  exec python main.py
+fi
 [[ -x /usr/local/bin/tproxy-server ]] || fail "the Telegram WEB relay binary is missing."
 [[ -x /usr/local/bin/mtproto-proxy ]] || fail "the official MTProxy backend binary is missing."
 
-PUBLIC_HOST="${WEBPROXY_PUBLIC_HOSTNAME:-}"
-[[ -n "$PUBLIC_HOST" ]] || fail "set WEBPROXY_PUBLIC_HOSTNAME to the lowercase public panel hostname."
-PUBLIC_HOST="${PUBLIC_HOST,,}"
+if ! PUBLIC_HOST="$(python3 /app/scripts/detect-public-host.py)"; then
+  printf 'WEBPROXY notice: no public hostname was supplied by this hosting platform; starting the panel without Telegram WEB Proxy.\n' >&2
+  export WEBPROXY_ENABLED=0
+  exec python main.py
+fi
+export WEBPROXY_PUBLIC_HOSTNAME="$PUBLIC_HOST"
 
 PUBLIC_PORT="${PORT:-8000}"
 APP_PORT="${WEBPROXY_APP_PORT:-8100}"
