@@ -1392,9 +1392,10 @@ function protoBadge(p){
     'vmess-xhttp-stream-up':['VMess · XHTTP · stream-up','pc-xhttp'],
     'trojan-ws':['Trojan · WS','pc-trojan'],
     'trojan-xhttp-packet-up':['Trojan · XHTTP · packet-up','pc-xhttp'],
-    'trojan-xhttp-stream-up':['Trojan · XHTTP · stream-up','pc-xhttp']
+    'trojan-xhttp-stream-up':['Trojan · XHTTP · stream-up','pc-xhttp'],
+    'shadowsocks-ws':['Shadowsocks · WS','pc-ws']
   };
-  const v=m[p]||m['vless-ws'];
+  const v=m[p]||[String(p||'Unknown protocol'),'pc-ws'];
   return `<span class="proto-chip ${v[1]}">${v[0]}</span>`;
 }
 async function checkAuth(){try{const r=await fetch('/api/me');const d=await r.json();if(!d.authenticated)location.href='/login';}catch(e){location.href='/login'}}
@@ -1723,6 +1724,23 @@ async function lgClear(){
   if(errs){await loadErrs();try{fetchStats()}catch(e){}}else await loadActivity();
 }
 let allSubsList=[],allLinksList=[],allInboundsList=[];
+function renderInboundChoices(inbounds){
+  const box=document.getElementById('nl-inbounds-list');
+  if(!box)return;
+  const previous=new Set(Array.from(box.querySelectorAll('input[name="nl-inbounds"]:checked')).map(el=>el.value));
+  if(!previous.size && !box.dataset.initialized) inbounds.forEach(x=>previous.add(x.id));
+  box.dataset.initialized='1';
+  if(!inbounds.length){
+    box.innerHTML='<div class="user-inbound-loading">No built-in Inbounds are available yet.</div>';
+    return;
+  }
+  box.innerHTML=inbounds.map(inb=>`
+    <label class="user-inbound-choice">
+      <input type="checkbox" name="nl-inbounds" value="${esc(inb.id)}" ${previous.has(inb.id)?'checked':''}>
+      <span>${esc(inb.remark||inb.protocol)}</span>
+    </label>`
+  ).join('');
+}
 async function loadInbounds(){
   try{
     const r=await authF('/api/inbounds');
@@ -1733,208 +1751,224 @@ async function loadInbounds(){
     if(cnt)cnt.textContent=allInboundsList.length+' Inbounds';
     const grid=document.getElementById('inbounds-grid');
     const empty=document.getElementById('inbounds-empty');
+    renderInboundChoices(allInboundsList);
     if(!grid||!empty)return;
     if(!allInboundsList.length){grid.innerHTML='';empty.style.display='block';return;}
     empty.style.display='none';
-    grid.innerHTML=allInboundsList.map(inb=>{
-      const enabled=!!inb.enabled;
-      return `<div class="cfg-card ${enabled?'':'is-off'}">
-        <div class="cfg-row">
-          <span class="cfg-status-dot ${enabled?'pulse':''}"></span>
-          <div class="cfg-identity">
-            <div class="cfg-label">${esc(inb.remark||'Inbound')}</div>
-            <div class="cfg-sub-meta">${protoBadge(inb.protocol)} <span class="cfg-uuid-mini">${esc(inb.security||'TLS')} · :${Number(inb.port)||443}</span></div>
-          </div>
-          <div class="cfg-divider-v"></div>
-          <div class="cfg-usage-col">
-            <div class="m-label">Users</div>
-            <div class="m-val">${Number(inb.users_count)||0}</div>
-            <div class="m-sub">${Number(inb.active_users)||0} active</div>
-          </div>
-          <div class="cfg-actions">
-            <button class="tog ${enabled?'on':''}" onclick="toggleInbound('${inb.id}',${!enabled})" title="Enable / disable inbound"></button>
-            <button class="btn btn-sm btn-g btn-icon" onclick="editInbound('${inb.id}')" title="Rename inbound"><i class="ti ti-edit"></i></button>
-            <button class="btn btn-sm btn-d btn-icon" onclick="deleteInbound('${inb.id}')" title="Delete inbound"><i class="ti ti-trash"></i></button>
-          </div>
-        </div>
-        <div class="cfg-sub-meta" style="margin-top:10px">
-          <span class="cfg-sub-tag"><i class="ti ti-route"></i> Port ${Number(inb.port)||443}</span>
-          <span class="cfg-sub-tag"><i class="ti ti-lock"></i> ${esc(inb.security||'TLS')}</span>
-          <span class="cfg-sub-tag"><i class="ti ti-server"></i> ${inb.runtime_mode==='xray-core'?'Xray Core · private WS':'Existing XHTTP adapter'}</span>
-        </div>
+    const iconFor={vless:'ti-link',vmess:'ti-shield-lock',trojan:'ti-shield-check',shadowsocks:'ti-key'};
+    const details=(key,value,full=false,code=false)=>`
+      <div class="inbound-info-detail ${full?'full':''}">
+        <div class="inbound-info-key">${key}</div>
+        <div class="inbound-info-value ${code?'code':''}">${value}</div>
       </div>`;
+    grid.innerHTML=allInboundsList.map(inb=>{
+      const protocol=String(inb.protocol||'').split('-')[0];
+      const icon=iconFor[protocol]||'ti-network';
+      const path=String(inb.path_template||'—');
+      const host=String(inb.public_host||'');
+      const port=Number(inb.public_port||inb.port)||443;
+      const isSS=protocol==='shadowsocks';
+      return `
+      <article class="inbound-info-card">
+        <div class="inbound-info-head">
+          <div class="inbound-info-identity">
+            <div class="inbound-info-icon"><i class="ti ${icon}"></i></div>
+            <div style="min-width:0">
+              <div class="inbound-info-title">${esc(inb.remark||'Inbound')}</div>
+              <div class="inbound-info-subtitle">${protoBadge(inb.protocol)} · Xray Core</div>
+            </div>
+          </div>
+          <span class="inbound-readonly-chip"><i class="ti ti-lock"></i> READ ONLY</span>
+        </div>
+        <div class="inbound-info-details">
+          ${details('<i class="ti ti-server"></i> Public host',esc(host),true,true)}
+          ${details('<i class="ti ti-route"></i> Public port',String(port))}
+          ${details('<i class="ti ti-transfer"></i> Transport','WebSocket')}
+          ${details('<i class="ti ti-lock"></i> Security','TLS')}
+          ${details('<i class="ti ti-fingerprint"></i> Fingerprint',esc(inb.fingerprint||'chrome'))}
+          ${details('<i class="ti ti-radio-tower"></i> ALPN',esc(inb.alpn||'http/1.1'))}
+          ${details('<i class="ti ti-link"></i> Public WS path',esc(path),true,true)}
+          ${isSS?details('<i class="ti ti-key"></i> Cipher method',esc(inb.ss_method||'aes-256-gcm'),true,true):''}
+        </div>
+        <div class="inbound-info-footer">
+          <span><i class="ti ti-users"></i> Assigned users</span>
+          <strong>${Number(inb.users_count)||0} <small>· ${Number(inb.active_users)||0} active</small></strong>
+        </div>
+      </article>`;
     }).join('');
   }catch(e){console.error(e)}
-}
-async function createInbound(){
-  const remark=document.getElementById('in-remark').value.trim();
-  const protocol=document.getElementById('in-protocol').value;
-  const port=Number(document.getElementById('in-port').value)||443;
-  const fingerprint=document.getElementById('in-fingerprint').value||'chrome';
-  const alpn=document.getElementById('in-alpn').value||'';
-  if(!remark){toast('Enter an inbound name','err');return;}
-  try{
-    const r=await authF('/api/inbounds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remark,protocol,port,fingerprint,alpn,security:'tls'})});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||'Inbound creation failed');
-    document.getElementById('in-remark').value='';
-    toast('Inbound created ✓','ok');
-    await loadInbounds();
-    await loadLinks();
-  }catch(e){toast(e.message||'Inbound creation failed','err')}
-}
-async function toggleInbound(id,enabled){
-  try{
-    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||'Update failed');
-    toast(enabled?'Inbound enabled ✓':'Inbound disabled','ok');
-    await loadInbounds();
-    await loadLinks();
-  }catch(e){toast(e.message||'Update failed','err')}
-}
-async function editInbound(id){
-  const item=allInboundsList.find(x=>x.id===id);
-  if(!item)return;
-  const remark=prompt('Inbound name',item.remark||'');
-  if(remark===null)return;
-  if(!remark.trim()){toast('Inbound name is required','err');return;}
-  try{
-    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({remark:remark.trim()})});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||'Update failed');
-    toast('Inbound updated ✓','ok');
-    await loadInbounds();
-  }catch(e){toast(e.message||'Update failed','err')}
-}
-async function deleteInbound(id){
-  const item=allInboundsList.find(x=>x.id===id);
-  if(!confirm('Delete inbound "'+(item?.remark||id)+'"? It must have no linked users.'))return;
-  try{
-    const r=await authF('/api/inbounds/'+encodeURIComponent(id),{method:'DELETE'});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.detail||'Delete failed');
-    toast('Inbound deleted ✓','ok');
-    await loadInbounds();
-    await loadLinks();
-  }catch(e){toast(e.message||'Delete failed','err')}
 }
 async function loadLinks(){
   try{
     const [lr,sr,ir]=await Promise.all([authF('/api/users'),authF('/api/subs'),authF('/api/inbounds')]);
+    if(!lr.ok||!sr.ok||!ir.ok)throw new Error('Could not load users or Inbounds');
     const {users:links=[]}=await lr.json();
     const {subs=[]}=await sr.json();
     const {inbounds=[]}=await ir.json();
     allSubsList=subs;allLinksList=links;allInboundsList=inbounds;
-    const inboundSelect=document.getElementById('nl-inbound');
-    if(inboundSelect){
-      const oldInbound=inboundSelect.value;
-      const nextOptions='<option value="">Select an inbound</option>'+inbounds.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.remark)+' · '+esc(x.protocol)+' · :'+(Number(x.port)||443)+'</option>').join('');
-      if(inboundSelect.dataset.optionsHtml!==nextOptions){
-        inboundSelect.dataset.optionsHtml=nextOptions;
-        inboundSelect.innerHTML=nextOptions;
-        if(oldInbound&&inbounds.some(x=>x.id===oldInbound))inboundSelect.value=oldInbound;
-        else if(inbounds.length)inboundSelect.value=inbounds[0].id;
-      }
-    }
+    renderInboundChoices(inbounds);
+
     const nlSub=document.getElementById('nl-sub');
-    // ✅ فقط وقتی dropdown رو rebuild کن که محتواش عوض شده باشه
-    // وگرنه انتخاب فعلی کاربر هر ۵ seconds پریده می‌شه
-    const oldVal = nlSub.value;
-    const newOptionsHtml = '<option value="">— No group —</option>' +
+    const oldVal=nlSub.value;
+    const newOptionsHtml='<option value="">— No group —</option>'+
       subs.map(s=>`<option value="${esc(s.sub_id)}">${esc(s.name)}</option>`).join('');
-    if(nlSub.dataset.optionsHtml !== newOptionsHtml){
-      nlSub.dataset.optionsHtml = newOptionsHtml;
-      nlSub.innerHTML = newOptionsHtml;
-      // اگه انتخاب قبلی هنوز معتبر بود، حفظش کن
-      if(oldVal && Array.from(nlSub.options).some(o=>o.value===oldVal)){
-        nlSub.value = oldVal;
-      }
+    if(nlSub.dataset.optionsHtml!==newOptionsHtml){
+      nlSub.dataset.optionsHtml=newOptionsHtml;
+      nlSub.innerHTML=newOptionsHtml;
+      if(oldVal&&Array.from(nlSub.options).some(o=>o.value===oldVal))nlSub.value=oldVal;
     }
-    document.getElementById('links-pg-cnt').textContent=links.length+' users';
-    document.getElementById('lsummary-badge').textContent=links.length;
-    const grid=document.getElementById('links-grid'),empty=document.getElementById('links-empty');
-    if(!links.length){grid.innerHTML='';empty.style.display='block';document.getElementById('lsummary').innerHTML='<div class="empty"><i class="ti ti-link-off"></i><p>No configuration exists</p></div>';return}
+
+    const groups=new Map();
+    links.forEach(link=>{
+      const groupId=link.user_id||link.user_group_id||link.uuid;
+      if(!groups.has(groupId))groups.set(groupId,[]);
+      groups.get(groupId).push(link);
+    });
+    const grouped=Array.from(groups.entries());
+    const userCount=grouped.length;
+    const count=document.getElementById('links-pg-cnt');
+    if(count)count.textContent=userCount+' Users';
+    const badge=document.getElementById('lsummary-badge');
+    if(badge)badge.textContent=userCount;
+
+    const grid=document.getElementById('links-grid');
+    const empty=document.getElementById('links-empty');
+    if(!grid||!empty)return;
+    if(!grouped.length){
+      grid.innerHTML='';
+      empty.style.display='block';
+      document.getElementById('lsummary').innerHTML='<div class="empty"><i class="ti ti-link-off"></i><p>No users yet</p></div>';
+      return;
+    }
     empty.style.display='none';
-    grid.innerHTML=links.map(l=>{
-  const lim=l.limit_bytes===0?'∞':fmtB(l.limit_bytes);
-  const pct=l.limit_bytes===0?0:Math.min(100,l.used_bytes/l.limit_bytes*100);
-  const bc=pct>90?'var(--red)':pct>70?'var(--amber)':'var(--accent)';
-  const allowed=(l.allowed!==undefined)?!!l.allowed:(l.active&&!l.expired&&(!l.inbound||l.inbound.enabled!==false));
-  const cardCls=!allowed?'is-off':(l.expired?'is-exp':'');
-  return `<div class="cfg-card ${cardCls}">
-    <div class="cfg-row">
-      <span class="cfg-status-dot ${allowed?'pulse':''}"></span>
-      <div class="cfg-identity">
-        <div class="cfg-label">${esc(l.label)}</div>
-        <div class="cfg-sub-meta">
-          <span class="cfg-uuid-mini" onclick="navigator.clipboard.writeText('${l.uuid}').then(()=>toast('UUID copied','ok'))" title="${l.uuid}"><i class="ti ti-fingerprint"></i> ${l.uuid.slice(0,10)}…</span>
-          ${l.sub_token?`<span class="cfg-uuid-mini" style="background:var(--green-bg);color:var(--green-t)" onclick="navigator.clipboard.writeText('${esc(l.sub_token)}').then(()=>toast('Sub Token Copied','ok'))" title="Sub Token: ${esc(l.sub_token)}"><i class="ti ti-tag"></i> ${esc(l.sub_token)}</span>`:''}
-          <span>${new Date(l.created_at).toLocaleDateString('fa-IR')}</span>
+    grid.innerHTML=grouped.map(([groupId,profiles])=>{
+      const first=profiles[0];
+      const label=first.label||first.email||'User';
+      const customUid=first.custom_uid||'';
+      const used=profiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0);
+      const totalLimit=profiles.reduce((sum,p)=>sum+(Number(p.limit_bytes)||0),0);
+      const activeProfiles=profiles.filter(p=>p.allowed!==undefined?!!p.allowed:(p.active&&!p.expired)).length;
+      const knownIds=new Set(profiles.map(p=>p.inbound_id));
+      const extraOptions=inbounds.filter(inb=>!knownIds.has(inb.id));
+      const expiry=profiles.reduce((earliest,p)=>{
+        if(!p.expires_at)return earliest;
+        if(!earliest||new Date(p.expires_at)<new Date(earliest))return p.expires_at;
+        return earliest;
+      },null);
+      const profileMarkup=profiles.map(l=>{
+        const allowed=(l.allowed!==undefined)?!!l.allowed:(l.active&&!l.expired&&(!l.inbound||l.inbound.enabled!==false));
+        const actualPath=String(l.inbound?.path_template||'')
+          .replace('{UUID}',String(l.uuid||''));
+        return `
+        <div class="user-profile-item ${allowed?'':'is-off'}">
+          <div class="user-profile-top">
+            <div class="user-profile-name">${protoBadge(l.protocol)}</div>
+            <span class="exp-chip ${allowed?'ec-ok':'ec-warn'}">${allowed?'ACTIVE':'INACTIVE'}</span>
+          </div>
+          <div class="user-profile-detail"><strong>Inbound:</strong> ${esc(l.inbound?.remark||l.protocol||'Legacy')}</div>
+          <div class="user-profile-detail"><strong>WS path:</strong> <span class="user-profile-path">${esc(actualPath||'—')}</span></div>
+          <div class="user-profile-detail"><strong>Profile ID:</strong> <span class="user-profile-path" title="${esc(l.uuid)}">${esc(l.uuid)}</span></div>
+          <div class="user-profile-detail"><strong>Usage:</strong> ${fmtB(l.used_bytes)} / ${Number(l.limit_bytes)===0?'∞':fmtB(l.limit_bytes)}</div>
+          <div class="user-profile-detail"><strong>Expiry:</strong> ${expChip(l.expires_at,l.expired)}</div>
+          <div class="user-profile-actions">
+            <button class="btn btn-sm btn-g btn-icon" onclick="navigator.clipboard.writeText('${esc(l.vless_link)}').then(()=>toast('Client link copied','ok'))" title="Copy client link"><i class="ti ti-copy"></i></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="showQR('${esc(l.vless_link)}')" title="QR"><i class="ti ti-qrcode"></i></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="window.open('${esc(l.sub_url)}','_blank','noopener')" title="Subscription"><i class="ti ti-rss"></i></button>
+            <button class="tog ${allowed?'on':''}" onclick="toggleActive('${l.uuid}',${!l.active})" title="Enable / disable profile"></button>
+            <button class="btn btn-sm btn-amber btn-icon" onclick="openEditLink('${l.uuid}')" title="Edit profile limits"><i class="ti ti-edit"></i></button>
+            <button class="btn btn-sm btn-g btn-icon" onclick="resetUsage('${l.uuid}')" title="Reset profile usage"><i class="ti ti-rotate"></i></button>
+            <button class="btn btn-sm btn-d btn-icon" onclick="deleteLink('${l.uuid}')" title="Remove this profile"><i class="ti ti-trash"></i></button>
+          </div>
+        </div>`;
+      }).join('');
+      const addRow=extraOptions.length?`
+        <div class="user-add-inbound-row">
+          <select class="cp-input-full fs" id="add-inbound-${esc(groupId)}">
+            <option value="">Add another Inbound…</option>
+            ${extraOptions.map(inb=>`<option value="${esc(inb.id)}">${esc(inb.remark)}</option>`).join('')}
+          </select>
+          <button class="btn btn-p btn-sm" onclick="addInboundToUser('${esc(groupId)}')"><i class="ti ti-plus"></i> Add</button>
+        </div>`:'';
+      return `
+      <div class="cfg-card user-group-card">
+        <div class="user-group-head">
+          <div style="min-width:0">
+            <div class="user-group-title">${esc(label)}</div>
+            <div class="user-group-meta">
+              <span class="cfg-sub-tag"><i class="ti ti-network"></i> ${profiles.length} Inbound profile${profiles.length===1?'':'s'}</span>
+              <span class="cfg-sub-tag"><i class="ti ti-circle-check"></i> ${activeProfiles} active</span>
+              ${customUid?`<span class="cfg-sub-tag"><i class="ti ti-fingerprint"></i> UID: ${esc(customUid)}</span>`:''}
+              <span class="cfg-sub-tag"><i class="ti ti-calendar"></i> ${expiry?expChip(expiry,false):'Unlimited expiry'}</span>
+            </div>
+          </div>
+          <button class="btn btn-sm btn-d btn-icon" onclick="deleteUserGroup('${esc(groupId)}')" title="Delete the user and all profiles"><i class="ti ti-trash"></i></button>
         </div>
-      </div>
-      <div class="cfg-divider-v"></div>
-      <div class="cfg-usage-col">
-        <div class="ubar"><div class="ubar-f" style="width:${pct}%;background:${bc}"></div></div>
-        <div class="utxt"><span>${fmtB(l.used_bytes)}</span><span>of ${lim}</span></div>
-      </div>
-      <div class="cfg-divider-v"></div>
-      <div class="cfg-exp-col">${expChip(l.expires_at,l.expired)}</div>
-      <div class="cfg-divider-v"></div>
-      <div class="cfg-badges-col">
-        ${protoBadge(l.protocol)}
-        <span class="cfg-sub-tag" title="Inbound"><i class="ti ti-network"></i> ${esc(l.inbound?.remark||"Legacy")}</span>
-        <span class="cfg-sub-tag" title="Connection Port"><i class="ti ti-route"></i> :${l.port||443}</span>
-        <span class="cfg-sub-tag" title="Fingerprint"><i class="ti ti-fingerprint"></i> ${esc(l.fingerprint||'chrome')}</span>
-        <span class="cfg-sub-tag" title="Connected IPs / limit"><i class="ti ti-users"></i> ${l.connected_ips||0}${l.ip_limit?('/'+l.ip_limit):' (∞)'}</span>
-        <span class="cfg-sub-tag" title="Speed Limit"><i class="ti ti-gauge"></i> ${l.speed_limit_bytes?((l.speed_limit_bytes*8/1024/1024).toFixed(1)+' Mbps'):'Unlimited'}</span>
-        ${l.sub_id&&allSubsList.find(s=>s.sub_id===l.sub_id)?`<span class="cfg-sub-tag"><i class="ti ti-folder"></i> ${esc(allSubsList.find(s=>s.sub_id===l.sub_id).name)}</span>`:''}
-      </div>
-      <div class="cfg-divider-v"></div>
-      <div class="cfg-actions">
-        <button class="tog${allowed?' on':''}" onclick="toggleActive('${l.uuid}',${!l.active})" title="Enable/Disable"></button>
-        <button class="btn btn-sm btn-g btn-icon" onclick="navigator.clipboard.writeText('${esc(l.vless_link)}').then(()=>toast('Link copied','ok'))" title="Copy link"><i class="ti ti-copy"></i></button>
-        <button class="btn btn-sm btn-g btn-icon" onclick="window.open('${esc(l.sub_url)}','_blank','noopener')" title="Open Sub URL"><i class="ti ti-rss"></i></button>
-        <button class="btn btn-sm btn-g btn-icon" onclick="showQR('${esc(l.vless_link)}')" title="QR"><i class="ti ti-qrcode"></i></button>
-        <button class="btn btn-sm btn-amber btn-icon" onclick="openEditLink('${l.uuid}')" title="Edit"><i class="ti ti-edit"></i></button>
-        <button class="btn btn-sm btn-g btn-icon" onclick="resetUsage('${l.uuid}')" title="Reset usage"><i class="ti ti-rotate"></i></button>
-        <button class="btn btn-sm btn-d btn-icon" onclick="deleteLink('${l.uuid}')" title="Delete"><i class="ti ti-trash"></i></button>
-      </div>
-    </div>
-  </div>`;
-}).join('');
-    document.getElementById('lsummary').innerHTML=links.slice(0,6).map(l=>`<div class="sr"><span class="sr-k" style="gap:5px"><i class="ti ${l.expired?'ti-calendar-x':l.active?'ti-circle-check':'ti-circle-x'}" style="color:${l.expired?'var(--amber)':l.active?'var(--green)':'var(--red)'}"></i>${esc(l.label)}</span><span class="sr-v" style="font-size:10px">${fmtB(l.used_bytes)} / ${l.limit_bytes===0?'∞':fmtB(l.limit_bytes)}</span></div>`).join('');
+        <div class="user-group-profiles">${profileMarkup}</div>
+        ${addRow}
+      </div>`;
+    }).join('');
+
+    document.getElementById('lsummary').innerHTML=grouped.slice(0,6).map(([groupId,profiles])=>{
+      const label=profiles[0].label||'User';
+      const used=profiles.reduce((sum,p)=>sum+(Number(p.used_bytes)||0),0);
+      return `<div class="sr"><span class="sr-k" style="gap:5px"><i class="ti ti-user" style="color:var(--green)"></i>${esc(label)} <small>· ${profiles.length} profile(s)</small></span><span class="sr-v" style="font-size:10px">${fmtB(used)} used</span></div>`;
+    }).join('');
   }catch(e){console.error(e)}
 }
 async function createLink(){
   const label=document.getElementById('nl-label').value.trim();
-  const inbound_id=document.getElementById('nl-inbound').value;
-  if(!inbound_id){toast('Create or select an inbound first','err');return;}
+  const custom_uid=document.getElementById('nl-custom-uid').value.trim();
+  const inbound_ids=Array.from(document.querySelectorAll('input[name="nl-inbounds"]:checked')).map(input=>input.value);
+  if(!inbound_ids.length){toast('Select at least one Inbound','err');return;}
   const val=document.getElementById('nl-val').value;
   const unit=document.getElementById('nl-unit').value;
   const exp=document.getElementById('nl-exp').value;
   const note=document.getElementById('nl-note').value.trim();
   const sub_id=document.getElementById('nl-sub').value||null;
-  const protocol=document.getElementById('nl-proto').value||'vless-ws';
-  const fingerprint=document.getElementById('nl-fp').value||'chrome';
-  const alpn=document.getElementById('nl-alpn').value.trim();
-  const port=Number(document.getElementById('nl-port').value)||443;
   const ip_limit=Number(document.getElementById('nl-iplimit').value)||0;
   const speed_limit_value=Number(document.getElementById('nl-speed').value)||0;
   const speed_limit_unit=document.getElementById('nl-speed-unit').value;
   const sub_token=document.getElementById('nl-token').value.trim();
   try{
-    const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inbound_id,email:label,limit_value:val||0,limit_unit:unit,expires_days:exp||0,note,sub_id,ip_limit,speed_limit_value,speed_limit_unit,sub_token})});
-    if(!r.ok)throw new Error('failed');
-    ['nl-label','nl-val','nl-exp','nl-note','nl-alpn','nl-token'].forEach(id=>document.getElementById(id).value='');
-    document.getElementById('nl-port').value='443';
+    const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      inbound_ids,email:label,custom_uid,limit_value:val||0,limit_unit:unit,
+      expires_days:exp||0,note,sub_id,ip_limit,speed_limit_value,speed_limit_unit,sub_token
+    })});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'User creation failed');
+    ['nl-label','nl-custom-uid','nl-val','nl-exp','nl-note','nl-token'].forEach(id=>{
+      const field=document.getElementById(id);if(field)field.value='';
+    });
     document.getElementById('nl-iplimit').value='0';
     document.getElementById('nl-speed').value='0';
-    document.getElementById('nl-alpn-preset').value='';
-    document.getElementById('nl-alpn').style.display='none';
-    __baseProtocol='vless';__transportMode='ws';syncProtocolSelection();
-    toast('User created ✓','ok');loadLinks();loadInbounds();
-  }catch(e){toast('Creation failed','err')}
+    toast('User created with '+(d.profile_count||inbound_ids.length)+' Inbound profile(s) ✓','ok');
+    await loadLinks();await loadInbounds();
+  }catch(e){toast(e.message||'Creation failed','err')}
+}
+async function addInboundToUser(userId){
+  const select=document.getElementById('add-inbound-'+userId);
+  const inbound_id=select?.value||'';
+  if(!inbound_id){toast('Choose an Inbound to add','err');return;}
+  try{
+    const r=await authF('/api/users/'+encodeURIComponent(userId)+'/inbounds',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({inbound_ids:[inbound_id]})
+    });
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'Could not add Inbound');
+    toast('Inbound profile added ✓','ok');
+    await loadLinks();await loadInbounds();
+  }catch(e){toast(e.message||'Could not add Inbound','err')}
+}
+async function deleteUserGroup(userId){
+  if(!confirm('Delete this user and all of their Inbound profiles?'))return;
+  try{
+    const r=await authF('/api/users/'+encodeURIComponent(userId),{method:'DELETE'});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.detail||'User deletion failed');
+    toast('User and all profiles deleted ✓','ok');
+    await loadLinks();await loadInbounds();
+  }catch(e){toast(e.message||'User deletion failed','err')}
 }
 function openEditLink(uuid){
   const l=allLinksList.find(x=>x.uuid===uuid);
