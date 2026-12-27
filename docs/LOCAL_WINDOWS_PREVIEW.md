@@ -1,12 +1,12 @@
-# Local Windows Preview
+# Local Windows Preview (Native Python)
 
-This preview is only for visual and interaction checks on the developer's Windows PC. It does not deploy to Altare and does not touch Production.
+This preview is for checking the dashboard and account-management UI on the developer's Windows PC. It does not deploy to Altare and does not access Production state. Docker Desktop is not required.
 
 ## Requirements
 
-- Windows 10/11 with Docker Desktop installed and running in Linux-container mode.
-- PowerShell.
-- Internet access during the first Docker build (the Dockerfile installs Python dependencies and downloads the pinned Xray Core release).
+- Windows 10/11.
+- Python 3.11 or newer (Python 3.11 is recommended), with the Python Launcher or python on PATH.
+- PowerShell and internet access for the first Python dependency installation.
 
 ## Start
 
@@ -16,21 +16,28 @@ Open PowerShell in the repository root and run:
 .\scripts\run-local.ps1
 ~~~
 
-On first run, the script asks for a local panel username and password. It creates an ignored .env.local file and stores the panel state under data-local/. Both are local-only and must not be committed.
+The script creates .venv-local/, installs the pinned Python dependencies, prompts for a local panel username and password, and creates the ignored .env.local file. Runtime state and the generated session secret are stored in data-local/.
 
-The script builds the Docker image locally, starts the panel on port 8000 and waits for /health before opening the browser.
+Open http://127.0.0.1:8000 on this PC. The script also prints the PC's LAN IPv4 URLs, for example http://192.168.1.25:8000. Open one of those addresses from another device on the same Wi-Fi/LAN. Windows Defender Firewall may need to allow Python / TCP 8000 on Private networks.
 
-Open http://127.0.0.1:8000 on the same PC. The script also prints the PC's LAN IPv4 URLs, for example http://192.168.1.25:8000. Open one of those addresses from another device on the same Wi-Fi/LAN. Windows Defender Firewall may need to allow Docker Desktop / TCP 8000 on Private networks.
+To use another port:
 
-Only the panel port is published. Xray's API and private WebSocket listeners stay inside the container on loopback. Local Inbound cards use the request host but the preview itself is HTTP; use it for panel layout and account-management testing, not as a substitute for public TLS/WebSocket ingress validation.
+~~~powershell
+.\scripts\run-local.ps1 -Port 8080
+~~~
 
 ## Logs and stop
 
 ~~~powershell
-docker logs -f omidiran2-local
+Get-Content .\.local-run\server.out.log -Wait
+Get-Content .\.local-run\server.err.log -Wait
 .\scripts\run-local.ps1 -Stop
 ~~~
 
-The stop operation removes only the local test container. It keeps data-local/ and .env.local, so Users, Sub Tokens and settings survive rebuilds and restarts.
+The stop operation ends only the local Python panel process. It keeps data-local/ and .env.local, so Users, Sub Tokens and settings survive restarts.
 
-To reset the local test data deliberately, stop the container and delete data-local/. Never point this script at Production data.
+To reset local test data deliberately, stop the panel and delete data-local/. Never point this preview at Production data.
+
+## Important: preview-only mode
+
+The native Windows runner sets XRAY_ENABLED=0, so no Xray Core binary is installed or started. The dashboard, Inbound cards, Users, editing, and subscription UI can be reviewed. Actual VLESS/VMess/Trojan/Shadowsocks traffic and public TLS/WebSocket ingress are not tested by this local preview; validate those separately in the deployment environment.
