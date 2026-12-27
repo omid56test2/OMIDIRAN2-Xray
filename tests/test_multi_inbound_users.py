@@ -159,7 +159,7 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             patch("main.webproxy_runtime_ready", new=AsyncMock(return_value=True)),
             patch(
                 "main.sync_webproxy_profile_file",
-                new=AsyncMock(side_effect=[RuntimeError("simulated relay reload failure"), None]),
+                new=AsyncMock(side_effect=[RuntimeError("simulated relay reload failure"), None, None]),
             ) as sync_profiles,
         ):
             with self.assertRaises(HTTPException) as failed:
@@ -272,28 +272,30 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_runtime_reload_is_retried_even_when_profiles_file_is_unchanged(self):
         original_data_dir = main.DATA_DIR
-        with tempfile.TemporaryDirectory() as temporary:
-            main.DATA_DIR = Path(temporary)
-            with (
-                patch("main.webproxy_runtime_configured", return_value=True),
-                patch(
-                    "main._request_webproxy_supervisor_reload_sync",
-                    side_effect=RuntimeError("first reload fails"),
-                ) as reload_runtime,
-            ):
-                with self.assertRaises(RuntimeError):
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                main.DATA_DIR = Path(temporary)
+                with (
+                    patch("main.webproxy_runtime_configured", return_value=True),
+                    patch(
+                        "main._request_webproxy_supervisor_reload_sync",
+                        side_effect=RuntimeError("first reload fails"),
+                    ) as reload_runtime,
+                ):
+                    with self.assertRaises(RuntimeError):
+                        await main.sync_webproxy_profile_file(reload_runtime=True)
+                    self.assertTrue(main.WEBPROXY_RUNTIME_DIRTY)
+                    self.assertTrue(main._webproxy_profiles_path().exists())
+
+                    # profiles.json already contains the desired JSON. The dirty
+                    # flag must still make the next call send a real reload request.
+                    reload_runtime.side_effect = None
                     await main.sync_webproxy_profile_file(reload_runtime=True)
-                self.assertTrue(main.WEBPROXY_RUNTIME_DIRTY)
-                self.assertTrue(main._webproxy_profiles_path().exists())
 
-                # profiles.json already contains the desired JSON. The dirty
-                # flag must still make the next call send a real reload request.
-                reload_runtime.side_effect = None
-                await main.sync_webproxy_profile_file(reload_runtime=True)
-
-                self.assertEqual(reload_runtime.call_count, 2)
-                self.assertFalse(main.WEBPROXY_RUNTIME_DIRTY)
-        main.DATA_DIR = original_data_dir
+                    self.assertEqual(reload_runtime.call_count, 2)
+                    self.assertFalse(main.WEBPROXY_RUNTIME_DIRTY)
+        finally:
+            main.DATA_DIR = original_data_dir
 
     async def test_webproxy_link_generation_uses_hostname_and_secret_only(self):
         secret = "0123456789abcdef0123456789abcdef"
