@@ -303,6 +303,12 @@ map \$http_upgrade \$connection_upgrade {
     default upgrade;
     ''      close;
 }
+# The hosting ingress must sanitize X-Forwarded-For. Select its left-most
+# client address and pass one IP because the relay rejects proxy chains.
+map \$http_x_forwarded_for \$webproxy_client_ip {
+    ~^\s*([0-9A-Fa-f:.]+)(?:\s*,.*)?\s*$ \$1;
+    default \$remote_addr;
+}
 server {
     listen 0.0.0.0:$PUBLIC_PORT default_server;
     server_name _;
@@ -316,7 +322,7 @@ server {
         proxy_set_header Host \$http_host;
         proxy_set_header X-Forwarded-Host \$http_host;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For \$webproxy_client_ip;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection \$connection_upgrade;
         proxy_buffering off;
