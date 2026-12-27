@@ -770,6 +770,34 @@ def _write_webproxy_profiles_sync(path: Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _verified_webproxy_supervisor_pid(
+    pid_value: str | int,
+    *,
+    proc_root: Path = Path("/proc"),
+) -> int:
+    """Verify the recorded entrypoint PID, including Docker's legitimate PID 1.
+
+    The container starts run-container.sh as its PID 1. Rejecting PID 1 here
+    makes every legacy profile reload fail even though the supervisor is alive.
+    PID 1 is accepted only after its /proc cmdline proves it is our entrypoint.
+    """
+    try:
+        supervisor_pid = int(str(pid_value).strip())
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Telegram WEB Proxy supervisor PID is unavailable.") from exc
+    if supervisor_pid < 1:
+        raise RuntimeError("The Telegram WEB Proxy supervisor PID is invalid.")
+
+    command_path = Path(proc_root) / str(supervisor_pid) / "cmdline"
+    try:
+        command_line = command_path.read_bytes()
+    except OSError as exc:
+        raise RuntimeError("Telegram WEB Proxy supervisor process is not available.") from exc
+    if b"run-container.sh" not in command_line:
+        raise RuntimeError("The recorded supervisor PID does not match the WEB Proxy container entrypoint.")
+    return supervisor_pid
+
+
 def _request_webproxy_supervisor_reload_sync(timeout: float = 40.0) -> None:
     """Ask the container supervisor to rotate only the relay and MTProxy children."""
     root = DATA_DIR / "webproxy"
@@ -779,17 +807,10 @@ def _request_webproxy_supervisor_reload_sync(timeout: float = 40.0) -> None:
     if not pid_path.exists():
         raise RuntimeError("Telegram WEB Proxy supervisor is not running in this container.")
     try:
-        supervisor_pid = int(pid_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError) as exc:
-        raise RuntimeError("Telegram WEB Proxy supervisor PID is unavailable.") from exc
-    if supervisor_pid <= 1 or not Path(f"/proc/{supervisor_pid}/cmdline").exists():
-        raise RuntimeError("Telegram WEB Proxy supervisor process is not available.")
-    try:
-        command_line = Path(f"/proc/{supervisor_pid}/cmdline").read_bytes()
+        pid_value = pid_path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise RuntimeError("Could not verify Telegram WEB Proxy supervisor.") from exc
-    if b"run-container.sh" not in command_line:
-        raise RuntimeError("The recorded supervisor PID does not match the WEB Proxy container entrypoint.")
+        raise RuntimeError("Telegram WEB Proxy supervisor PID is unavailable.") from exc
+    supervisor_pid = _verified_webproxy_supervisor_pid(pid_value)
 
     request_id = secrets.token_hex(16)
     temporary = request_path.with_name(request_path.name + f".{os.getpid()}.tmp")
