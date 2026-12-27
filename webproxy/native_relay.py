@@ -582,6 +582,7 @@ class RelaySession:
                 data = await stream.reader.read(read_size)
                 if not data:
                     break
+                self.touch()
                 stream.send_credit -= len(data)
                 if stream.backend_crypto is None or stream.client_crypto is None:
                     raise RuntimeError("relay crypto state is missing")
