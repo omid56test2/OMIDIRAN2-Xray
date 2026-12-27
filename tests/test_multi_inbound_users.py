@@ -523,8 +523,16 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lines[0].startswith("socks5://127.0.0.1:1080#"))
         self.assertTrue(any(line.startswith("vmess://") for line in lines))
         self.assertTrue(any(line.startswith("trojan://") for line in lines))
+        protocol_remarks = []
+        for line in lines[1:]:
+            scheme, payload = line.split("://", 1)
+            if scheme == "vmess":
+                vmess_raw = base64.b64decode(payload).decode("utf-8")
+                protocol_remarks.append(json.loads(vmess_raw)["ps"])
+            else:
+                protocol_remarks.append(unquote(urlsplit(line).fragment))
         self.assertEqual(
-            [unquote(urlsplit(line).fragment) for line in lines[1:]],
+            protocol_remarks,
             ["VMess · WebSocket", "Trojan · WebSocket"],
         )
 
