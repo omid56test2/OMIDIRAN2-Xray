@@ -2327,13 +2327,13 @@ async function saveEditLink(){
   const speed_limit_value=Number(document.getElementById('el-speed').value)||0;
   const speed_limit_unit=document.getElementById('el-speed-unit').value;
   const sub_token=document.getElementById('el-token').value.trim();
-  const body={label,client_uuid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token,webproxy_enabled:webProxySelected};
-  if(Number.isFinite(expInput)&&expInput>=0)body.expires_days=expInput;
   const profiles=allLinksList.filter(profile=>(profile.user_id||profile.user_group_id||profile.uuid)===userId);
   const currentIds=new Set(profiles.map(profile=>profile.inbound_id).filter(Boolean));
   const allSelectedIds=Array.from(document.querySelectorAll('#el-inbounds-list input[name="el-inbounds"]:checked')).map(input=>input.value);
   const webProxySelected=allSelectedIds.includes(TELEGRAM_WEBPROXY_INBOUND_ID);
   const selectedIds=allSelectedIds.filter(id=>id!==TELEGRAM_WEBPROXY_INBOUND_ID);
+  const body={label,client_uuid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token,webproxy_enabled:webProxySelected};
+  if(Number.isFinite(expInput)&&expInput>=0)body.expires_days=expInput;
   if(!selectedIds.length){toast('Select at least one Xray Inbound for this User.','err');return;}
   const selectedSet=new Set(selectedIds);
   try{
