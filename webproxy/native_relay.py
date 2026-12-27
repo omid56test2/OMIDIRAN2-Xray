@@ -518,6 +518,8 @@ class RelaySession:
             stream.backend_crypto = backend_crypto
             writer.write(backend_crypto.handshake)
             await asyncio.wait_for(writer.drain(), timeout=BACKEND_WRITE_TIMEOUT_SECONDS)
+            if self.on_bytes:
+                self.on_bytes(self.user_id, 64, 0, self.token)
             stream.handshake.clear()
             await self._grant_receive_window(stream, 64)
             stream.reader_task = asyncio.create_task(self._read_backend(stream))
