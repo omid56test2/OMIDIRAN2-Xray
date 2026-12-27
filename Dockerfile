@@ -49,7 +49,7 @@ RUN set -eux; \
       install -m 0755 /src/MTProxy/objs/bin/mtproto-proxy /out/mtproto-proxy; \
       rm -rf /var/lib/apt/lists/* /tmp/MTProxy.tar.gz /src/MTProxy; \
     else \
-      printf '%s\n' '#!/bin/sh' 'echo "Telegram WEB proxy requires an x86_64 runtime for the official MTProxy backend." >&2' 'exit 127' > /out/mtproto-proxy; \
+      printf '%s\\n' '#!/bin/sh' 'echo "Telegram WEB proxy requires an x86_64 runtime for the official MTProxy backend." >&2' 'exit 127' > /out/mtproto-proxy; \
       chmod 0755 /out/mtproto-proxy; \
     fi
 
@@ -112,6 +112,7 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt
 
 COPY . .
+COPY scripts/run-container.sh /usr/local/bin/run-container.sh
 
 RUN chmod 0755 /usr/local/bin/tproxy-server /usr/local/bin/mtproto-proxy \
     && chmod 0755 /usr/local/bin/run-container.sh \
