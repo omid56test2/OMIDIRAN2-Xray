@@ -2943,7 +2943,7 @@ async def get_connections(_=Depends(require_auth)):
     for conn_id, connection in connection_snapshot:
         profile_id = str(connection.get("uuid") or "")
         link = link_snapshot.get(profile_id) or {}
-        user_id = str(link.get("user_group_id") or profile_id or "unknown")
+        user_id = str(connection.get("user_id") or link.get("user_group_id") or profile_id or "unknown")
         usage = user_usage.get(user_id, {})
         ip = str(connection.get("ip") or "Unknown")
         session_bytes = safe_nonnegative_int(connection.get("bytes"))
