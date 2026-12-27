@@ -37,6 +37,8 @@ from inbound_registry import (
     public_inbound,
 )
 
+from webproxy import native_relay as native_twp
+
 # Fix __main__ vs main circular-import behavior
 import sys as _sys
 if __name__ == "__main__" and "main" not in _sys.modules:
@@ -185,7 +187,7 @@ def is_browser_request(request: Request) -> bool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan with verified persistent state and periodic autosave."""
-    global http_client, autosave_task, XRAY_MANAGER
+    global http_client, autosave_task, XRAY_MANAGER, NATIVE_TWP_REGISTRY, NATIVE_TWP_SWEEPER_TASK
     # ── Startup ──
     limits = httpx.Limits(max_connections=500, max_keepalive_connections=100)
     timeout = httpx.Timeout(30.0, connect=10.0)
@@ -210,9 +212,16 @@ async def lifespan(app: FastAPI):
     # Keep the built-in VIP account provisioned with the complete four-protocol
     # set before Xray starts, using one shared Xray Client ID across all profiles.
     await ensure_default_user_profiles()
-    # The container starts the app before the relay processes; publish the
-    # persisted user profile secrets now so MTProxy/tproxy-server load them.
-    if webproxy_runtime_configured():
+    # Initialise the selected Telegram Web Proxy runtime. Native mode keeps a
+    # single fixed MTProxy backend secret and never writes per-user profiles.
+    if webproxy_runtime_configured() and webproxy_native_enabled():
+        _webproxy_signing_key()
+        _webproxy_backend_secret_bytes()
+        NATIVE_TWP_REGISTRY = _native_twp_registry()
+        NATIVE_TWP_SWEEPER_TASK = asyncio.create_task(
+            _native_twp_session_sweeper(), name="omid-native-twp-sweeper"
+        )
+    elif webproxy_runtime_configured():
         await sync_webproxy_profile_file(reload_runtime=False)
 
     # Start Xray only in deployments that explicitly enable the migration.
@@ -240,6 +249,18 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         autosave_task = None
+
+    if NATIVE_TWP_SWEEPER_TASK:
+        NATIVE_TWP_SWEEPER_TASK.cancel()
+        try:
+            await NATIVE_TWP_SWEEPER_TASK
+        except asyncio.CancelledError:
+            pass
+        NATIVE_TWP_SWEEPER_TASK = None
+    if NATIVE_TWP_REGISTRY is not None:
+        await NATIVE_TWP_REGISTRY.shutdown_all("application_shutdown")
+        NATIVE_TWP_REGISTRY = None
+        NATIVE_TWP_CONNECTIONS.clear()
 
     # Final synchronous save before the process exits.
     await save_state()
@@ -490,6 +511,153 @@ def _env_truthy(name: str, default: str = "0") -> bool:
     return os.environ.get(name, default).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def webproxy_native_enabled() -> bool:
+    """Whether the in-process relay is selected instead of the legacy Go relay."""
+    return _env_truthy("WEBPROXY_NATIVE_RELAY")
+
+
+_WEBPROXY_SIGNING_KEY_CACHE: bytes | None = None
+
+
+def _webproxy_signing_key() -> bytes:
+    """Load or atomically create an independent, persistent TWP token-signing key."""
+    global _WEBPROXY_SIGNING_KEY_CACHE
+    if _WEBPROXY_SIGNING_KEY_CACHE is not None:
+        return _WEBPROXY_SIGNING_KEY_CACHE
+
+    configured = os.environ.get("WEBPROXY_SIGNING_KEY", "").strip()
+    if configured:
+        key = configured.encode("utf-8")
+        if len(key) < 32:
+            raise RuntimeError("WEBPROXY_SIGNING_KEY must contain at least 32 bytes.")
+        _WEBPROXY_SIGNING_KEY_CACHE = key
+        return key
+
+    key_path = DATA_DIR / "webproxy" / "native-signing.key"
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        key = key_path.read_bytes()
+    except FileNotFoundError:
+        generated = secrets.token_bytes(32)
+        try:
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            key = key_path.read_bytes()
+        else:
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(generated)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(key_path, 0o600)
+                try:
+                    dir_fd = os.open(str(key_path.parent), os.O_DIRECTORY)
+                except (AttributeError, OSError):
+                    dir_fd = None
+                if dir_fd is not None:
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+            except Exception:
+                key_path.unlink(missing_ok=True)
+                raise
+            key = generated
+    if len(key) != 32:
+        raise RuntimeError("The persisted native Web Proxy signing key is invalid.")
+    try:
+        os.chmod(key_path, 0o600)
+    except OSError:
+        pass
+    _WEBPROXY_SIGNING_KEY_CACHE = key
+    return key
+
+
+def _webproxy_backend_secret_bytes() -> bytes:
+    """Read the fixed private MTProxy secret created by the container supervisor."""
+    configured_path = os.environ.get("WEBPROXY_BACKEND_SECRET_FILE", "").strip()
+    secret_path = Path(configured_path) if configured_path else DATA_DIR / "webproxy" / "backend-secret"
+    try:
+        value = secret_path.read_text(encoding="ascii").strip().lower()
+    except OSError as exc:
+        raise RuntimeError("The native Web Proxy backend secret file is unavailable.") from exc
+    return native_twp.decode_proxy_secret(value)
+
+
+def _native_twp_registry():
+    global NATIVE_TWP_REGISTRY
+    if NATIVE_TWP_REGISTRY is None:
+        NATIVE_TWP_REGISTRY = native_twp.SessionRegistry(_webproxy_signing_key)
+    return NATIVE_TWP_REGISTRY
+
+
+def _native_webproxy_user_allowed(user_id: str) -> bool:
+    """Check current assignment, Inbound state, account, expiry and logical quota."""
+    if not webproxy_native_enabled() or not webproxy_runtime_configured():
+        return False
+    inbound = INBOUNDS.get(WEBPROXY_INBOUND_ID) or {}
+    if not inbound or not bool(inbound.get("enabled", True)):
+        return False
+    uid = str(user_id or "")
+    if not uid or uid not in WEBPROXY_ASSIGNMENTS:
+        return False
+    user_profiles = [
+        link for key, link in LINKS.items()
+        if str(link.get("user_group_id") or key) == uid
+    ]
+    return bool(user_profiles) and any(is_link_allowed(link) for link in user_profiles)
+
+
+def _native_twp_account(user_id: str, uplink: int, downlink: int, session_token: str) -> None:
+    """Account Web Proxy bytes once against the logical user's primary profile."""
+    total = max(0, int(uplink or 0)) + max(0, int(downlink or 0))
+    if total <= 0:
+        return
+    uid = str(user_id)
+    primary_id = next(
+        (key for key, link in LINKS.items()
+         if str(link.get("user_group_id") or key) == uid),
+        None,
+    )
+    if primary_id is None:
+        return
+    primary = LINKS.get(primary_id)
+    if primary is None:
+        return
+    primary["used_bytes"] = max(0, int(primary.get("used_bytes", 0) or 0)) + total
+    stats["total_bytes"] += total
+    hourly_traffic[datetime.now(IRAN_TZ).strftime("%H:00")] += total
+    connection_id = NATIVE_TWP_CONNECTIONS.get(str(session_token))
+    if connection_id:
+        connection = connections.get(connection_id)
+        if connection is not None:
+            connection["bytes"] = max(0, int(connection.get("bytes", 0) or 0)) + total
+    request_save()
+    if not _native_webproxy_user_allowed(uid):
+        try:
+            asyncio.get_running_loop().create_task(
+                _native_twp_registry().drop_user(uid, "quota_or_account_limit")
+            )
+        except RuntimeError:
+            pass
+
+
+async def _native_twp_session_sweeper() -> None:
+    """Expire abandoned sessions and promptly revoke sessions after account changes."""
+    registry = _native_twp_registry()
+    while True:
+        await asyncio.sleep(10)
+        await registry.purge_expired()
+        for user_id in await registry.users():
+            if not _native_webproxy_user_allowed(user_id):
+                await registry.drop_user(user_id, "user_no_longer_authorized")
+
+
+async def _drop_native_webproxy_user(user_id: str, reason: str = "user_revoked") -> None:
+    if webproxy_native_enabled() and NATIVE_TWP_REGISTRY is not None:
+        await NATIVE_TWP_REGISTRY.drop_user(str(user_id), reason)
+
+
 def webproxy_public_hostname() -> str:
     host = os.environ.get("WEBPROXY_PUBLIC_HOSTNAME", "").strip().lower()
     if not host or len(host) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host):
@@ -520,13 +688,13 @@ def ensure_telegram_webproxy_inbound(inbounds: dict[str, dict]) -> bool:
         "transport": "websocket",
         "security": "tls",
         "port": 443,
-        "internal_port": int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080),
+        "internal_port": int(os.environ.get("WEBPROXY_APP_PORT", "8100") or 8100) if webproxy_native_enabled() else int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080),
         "domain": webproxy_public_hostname(),
         "bridge_url": f"https://{webproxy_public_hostname()}/" if webproxy_public_hostname() else "",
         "source": "builtin",
         "readonly": True,
         "managed_by_system": True,
-        "runtime_mode": "telegram-tproxy-server",
+        "runtime_mode": "fastapi-native-mtproxy-bridge" if webproxy_native_enabled() else "telegram-tproxy-server",
         "listener_scope": "shared-https-ingress",
         "created_at": previous.get("created_at") or datetime.now().astimezone().isoformat(),
         "updated_at": previous.get("updated_at") or datetime.now().astimezone().isoformat(),
@@ -618,7 +786,9 @@ def _request_webproxy_supervisor_reload_sync(timeout: float = 40.0) -> None:
 
 
 async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
-    """Atomically publish private per-user secrets, then optionally hot-reload the relay."""
+    """Publish legacy profiles only when the legacy Go/MTProxy runtime is selected."""
+    if webproxy_native_enabled():
+        return True
     if not webproxy_runtime_configured():
         return False
 
@@ -703,11 +873,29 @@ async def sync_webproxy_profile_file(*, reload_runtime: bool = False) -> bool:
                 raise
             else:
                 WEBPROXY_RUNTIME_DIRTY = False
+NATIVE_TWP_REGISTRY = None
+NATIVE_TWP_SWEEPER_TASK: asyncio.Task | None = None
+NATIVE_TWP_CONNECTIONS: dict[str, str] = {}
         return True
 
 
 async def webproxy_runtime_ready() -> bool:
-    if not webproxy_runtime_configured() or http_client is None:
+    if not webproxy_runtime_configured():
+        return False
+    if webproxy_native_enabled():
+        try:
+            _webproxy_signing_key()
+            _webproxy_backend_secret_bytes()
+            backend_port = int(os.environ.get("WEBPROXY_BACKEND_PORT", "2398") or 2398)
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", backend_port), timeout=2.0
+            )
+            writer.close()
+            await writer.wait_closed()
+            return True
+        except Exception:
+            return False
+    if http_client is None:
         return False
     admin_port = int(os.environ.get("WEBPROXY_ADMIN_PORT", "8081") or 8081)
     try:
