@@ -1977,6 +1977,12 @@ async def make_link(
         trojan_password = client_uuid if protocol_family == "trojan" else ""
         ss_password = client_uuid if protocol_family == "shadowsocks" else ""
         async with LINKS_LOCK:
+            if _client_uuid_conflicts(
+                client_uuid,
+                {str(inbound_id or "")},
+                ignore_user_group=str(user_group_id or uid),
+            ):
+                raise ValueError("This Client UUID is already used in the selected Inbound.")
             LINKS[uid] = {
             "label": (label or "New Link").strip()[:60] or "New Link",
             "limit_bytes": max(0, limit_bytes),
