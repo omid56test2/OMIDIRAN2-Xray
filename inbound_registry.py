@@ -353,7 +353,7 @@ def public_inbound(inbound: dict[str, Any], users: list[dict[str, Any]] | None =
     result["active_users"] = len(active_logical_users)
     result["readonly"] = bool(inbound.get("readonly") or inbound.get("source") == "builtin")
     result["runtime_note"] = (
-        "Uses a private Xray Core WebSocket listener behind the shared public ingress. "
-        "HTTPUpgrade and Telegram WEB are separate pending features."
+        "System-managed, read-only WebSocket profile using a private Xray Core listener "
+        "behind the shared public TLS ingress."
     )
     return result
