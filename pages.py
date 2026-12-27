@@ -2112,7 +2112,7 @@ async function loadLinks(){
             '<button class="btn btn-sm btn-g btn-icon" onclick="copyUserSubscription('+safeSubUrlJs+')" title="Copy subscription URL" aria-label="Copy subscription URL"><i class="ti ti-copy"></i></button>' +
             '<button class="btn btn-sm btn-g btn-icon" onclick="showUserSubscriptionQR('+safeSubUrlJs+','+safeLabelJs+')" title="Subscription QR" aria-label="Subscription QR"><i class="ti ti-qrcode"></i></button>' +
           '</div>' +
-          (first.webproxy_assigned?'<span class="user-actions-separator" aria-hidden="true"></span><div class="user-action-group" aria-label="Telegram Web Proxy actions"><button class="btn btn-sm btn-g btn-icon user-webproxy-action" onclick="openUserWebProxy(\''+safeUserId+'\', '+safeLabelJs+')' title="Get Telegram Web Proxy link" aria-label="Get Telegram Web Proxy link"><i class="ti ti-brand-telegram"></i></button></div>':'') +
+          (first.webproxy_assigned?'<span class="user-actions-separator" aria-hidden="true"></span><div class="user-action-group" aria-label="Telegram Web Proxy actions"><button class="btn btn-sm btn-g btn-icon user-webproxy-action" onclick="openUserWebProxy(\''+safeUserId+'\', '+safeLabelJs+')" title="Get Telegram Web Proxy link" aria-label="Get Telegram Web Proxy link"><i class="ti ti-brand-telegram"></i></button></div>':'') +
           '<span class="user-actions-separator" aria-hidden="true"></span>' +
           '<div class="user-action-group" aria-label="User management actions">' +
             '<button class="btn btn-sm btn-amber btn-icon" onclick="openEditUser(\''+safeUserId+'\')" title="Edit User" aria-label="Edit User"><i class="ti ti-edit"></i></button>' +
