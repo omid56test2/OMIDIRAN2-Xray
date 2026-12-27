@@ -363,6 +363,35 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(self.user_id, main.WEBPROXY_ASSIGNMENTS)
             drop_user.assert_awaited_once_with(self.user_id, "webproxy_unassigned")
 
+    async def test_quota_is_reserved_atomically_before_native_bytes_are_forwarded(self):
+        profile = main.LINKS["native-profile-1"]
+        profile["limit_bytes"] = 100
+        profile["used_bytes"] = 90
+
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+        }, clear=False), patch.object(main, "request_save"):
+            atomic_handshake = await main._native_twp_account(
+                self.user_id, 64, 0, "atomic-session", atomic=True
+            )
+            self.assertEqual(atomic_handshake, 0)
+            self.assertEqual(profile["used_bytes"], 90)
+
+            accepted_payload = await main._native_twp_account(
+                self.user_id, 20, 0, "payload-session", atomic=False
+            )
+            self.assertEqual(accepted_payload, 10)
+            self.assertEqual(profile["used_bytes"], 100)
+            self.assertEqual(profile["up_bytes"], 10)
+
+            rejected_payload = await main._native_twp_account(
+                self.user_id, 1, 0, "payload-session", atomic=False
+            )
+            self.assertEqual(rejected_payload, 0)
+            self.assertEqual(profile["used_bytes"], 100)
+
     async def test_native_usage_is_attributed_once_to_the_logical_account(self):
         profile_a = main.LINKS["native-profile-1"]
         main.LINKS["native-profile-2"] = {
@@ -380,8 +409,11 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
         }, clear=False), patch.object(main, "request_save") as request_save:
             main.WEBPROXY_ASSIGNMENTS[self.user_id] = {"secret": "a" * 32}
-            main._native_twp_account(self.user_id, 120, 80, "native-session-token")
+            accepted = await main._native_twp_account(
+                self.user_id, 120, 80, "native-session-token"
+            )
 
+        self.assertEqual(accepted, 200)
         self.assertEqual(profile_a["used_bytes"], 200)
         self.assertEqual(main.LINKS["native-profile-2"]["used_bytes"], 0)
         self.assertEqual(main.connections["native-connection"]["bytes"], 200)
