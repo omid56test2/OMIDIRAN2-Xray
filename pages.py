@@ -829,24 +829,29 @@ __DASHBOARD_CSS__
 </section>
 <section class="pg" id="pg-connections">
   <div class="topbar">
-    <div><div class="tb-title"><i class="ti ti-plug-connected"></i> Active Connections</div><div class="tb-sub">Live IP and traffic monitoring for each connection</div></div>
-    <div class="tb-right"><span class="badge bg-green" id="conns-live">—</span><button class="btn btn-p btn-sm" onclick="refreshAll()"><i class="ti ti-refresh"></i> Refresh</button></div>
+    <div><div class="tb-title"><i class="ti ti-plug-connected"></i> Active Connections</div><div class="tb-sub">Live sessions by user, with account-wide quota usage</div></div>
+    <div class="tb-right"><span class="badge bg-green" id="conns-live">—</span><button class="btn btn-p btn-sm" onclick="loadConns()"><i class="ti ti-refresh"></i> Refresh</button></div>
   </div>
 
   <div class="conn-hero">
     <div class="conn-hero-tile">
       <div class="conn-hero-icon"><i class="ti ti-plug-connected"></i></div>
-      <div class="conn-hero-label">Live Connections</div>
+      <div class="conn-hero-label">Active Sessions</div>
       <div class="conn-hero-val" id="ch-count">—</div>
     </div>
     <div class="conn-hero-tile">
+      <div class="conn-hero-icon"><i class="ti ti-users"></i></div>
+      <div class="conn-hero-label">Connected Users</div>
+      <div class="conn-hero-val" id="ch-users">—</div>
+    </div>
+    <div class="conn-hero-tile">
       <div class="conn-hero-icon"><i class="ti ti-transfer"></i></div>
-      <div class="conn-hero-label">Realtime traffic total</div>
+      <div class="conn-hero-label">Live Session Traffic</div>
       <div class="conn-hero-val" id="ch-traffic">—</div>
     </div>
     <div class="conn-hero-tile">
       <div class="conn-hero-icon"><i class="ti ti-clock"></i></div>
-      <div class="conn-hero-label">Average connection duration</div>
+      <div class="conn-hero-label">Average Duration</div>
       <div class="conn-hero-val" id="ch-avgdur">—</div>
     </div>
     <div class="conn-hero-tile">
@@ -857,15 +862,40 @@ __DASHBOARD_CSS__
   </div>
 
   <div class="conn-toolbar">
-    <div class="conn-toolbar-title"><i class="ti ti-list-details"></i> Connection List</div>
-    <div class="conn-live-badge"><span class="conn-live-dot"></span> Auto-refresh every 5 seconds</div>
+    <div>
+      <div class="conn-toolbar-title"><i class="ti ti-list-details"></i> Live Session Monitor</div>
+      <div class="conn-toolbar-hint">Account usage is cumulative. Session traffic resets when a client reconnects.</div>
+    </div>
+    <div class="conn-live-meta">
+      <span class="conn-live-badge"><span class="conn-live-dot"></span> Auto-refresh · 5s</span>
+      <span class="conn-last-updated" id="conns-last-updated">Waiting for first update…</span>
+    </div>
+  </div>
+
+  <div class="conn-filter-bar">
+    <label class="conn-search"><i class="ti ti-search"></i><input id="conns-search" type="search" placeholder="Search user, IP or inbound…" oninput="renderConns()" autocomplete="off"></label>
+    <select class="conn-filter-select" id="conns-protocol-filter" onchange="renderConns()" aria-label="Filter by protocol">
+      <option value="all">All protocols</option>
+      <option value="vless">VLESS</option>
+      <option value="vmess">VMess</option>
+      <option value="trojan">Trojan</option>
+      <option value="shadowsocks">Shadowsocks</option>
+      <option value="xhttp">XHTTP</option>
+    </select>
+    <select class="conn-filter-select conn-sort-select" id="conns-sort" onchange="renderConns()" aria-label="Sort connections">
+      <option value="recent">Newest first</option>
+      <option value="longest">Longest connected</option>
+      <option value="account-usage">Highest account usage</option>
+      <option value="session-traffic">Most session traffic</option>
+    </select>
+    <span class="conn-visible-count" id="conns-visible-count">0 sessions</span>
   </div>
 
   <div class="conn-grid-v2" id="conns-grid"></div>
   <div class="conn-empty-v2" id="conns-empty" style="display:none">
     <div class="conn-empty-v2-icon"><i class="ti ti-plug-off"></i></div>
-    <div class="conn-empty-v2-title">No active connections</div>
-    <div class="conn-empty-v2-sub">Connections appear here as clients connect</div>
+    <div class="conn-empty-v2-title" id="conns-empty-title">No active connections</div>
+    <div class="conn-empty-v2-sub" id="conns-empty-sub">Connections appear here as clients connect</div>
   </div>
 </section>
 <section class="pg" id="pg-logs">
@@ -982,37 +1012,55 @@ __DASHBOARD_CSS__
           <div class="pw-hero-sub">Manage panel username and password here</div>
         </div>
       </div>
-      <div class="pw-body">
-        <div class="pw-field">
-          <label>NEW USERNAME</label>
-          <input class="pw-input" type="text" id="cp-user" placeholder="New Username" autocomplete="username">
-        </div>
-        <div class="pw-field">
-          <label>CURRENT PASSWORD</label>
-          <input class="pw-input" type="password" id="cp-cur" placeholder="Enter to save changes" autocomplete="current-password">
-          <button class="pw-eye" type="button" onclick="togglePwField('cp-cur',this)"><i class="ti ti-eye"></i></button>
-        </div>
-        <div class="pw-field" style="margin-bottom:6px">
-          <label>NEW PASSWORD</label>
-          <input class="pw-input" type="password" id="cp-new" placeholder="Empty = no change · minimum 4 characters" autocomplete="new-password" oninput="checkPwStrength(this.value)">
-          <button class="pw-eye" type="button" onclick="togglePwField('cp-new',this)"><i class="ti ti-eye"></i></button>
-        </div>
-        <div class="pw-strength" id="pw-strength-bar">
-          <div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div>
-        </div>
-        <div class="pw-strength-label" id="pw-strength-label"><i class="ti ti-shield"></i> Password strength</div>
-        <div class="pw-reqs">
-          <span class="pw-req" id="req-len"><i class="ti ti-circle-dashed"></i> Minimum 4 characters · 4+ chars</span>
-          <span class="pw-req" id="req-num"><i class="ti ti-circle-dashed"></i> Contains a number · Number</span>
-          <span class="pw-req" id="req-case"><i class="ti ti-circle-dashed"></i> Mixed case</span>
-        </div>
-        <div class="pw-field" style="margin-bottom:18px">
-          <label>CONFIRM PASSWORD</label>
-          <input class="pw-input" type="password" id="cp-cf" placeholder="Only when changing the password">
-          <button class="pw-eye" type="button" onclick="togglePwField('cp-cf',this)"><i class="ti ti-eye"></i></button>
-        </div>
-        <div class="cl" style="margin:0 0 12px 0"><i class="ti ti-info-circle"></i><span>Current password is required to change username or password. Existing sessions will be closed when saved.</span></div>
-        <button class="pw-submit" onclick="changeCredentials()"><i class="ti ti-device-floppy"></i> Save account information</button>
+      <div class="pw-body admin-credentials-body">
+        <section class="admin-credential-step">
+          <div class="admin-step-heading">
+            <span class="admin-step-number">01</span>
+            <div><strong>Current Account</strong><small>Verify the credentials you use to sign in now.</small></div>
+          </div>
+          <div class="pw-field">
+            <label for="cp-current-user">CURRENT USERNAME</label>
+            <input class="pw-input" type="text" id="cp-current-user" placeholder="Enter current username" autocomplete="username" spellcheck="false" autocapitalize="off">
+          </div>
+          <div class="pw-field" style="margin-bottom:2px">
+            <label for="cp-current-password">CURRENT PASSWORD</label>
+            <input class="pw-input" type="password" id="cp-current-password" placeholder="Enter current password" autocomplete="current-password">
+            <button class="pw-eye" type="button" onclick="togglePwField('cp-current-password',this)" aria-label="Show current password"><i class="ti ti-eye"></i></button>
+          </div>
+        </section>
+
+        <section class="admin-credential-step">
+          <div class="admin-step-heading">
+            <span class="admin-step-number">02</span>
+            <div><strong>New Account Credentials</strong><small>Set the username and password you will use next time.</small></div>
+          </div>
+          <div class="pw-field">
+            <label for="cp-new-user">NEW USERNAME</label>
+            <input class="pw-input" type="text" id="cp-new-user" placeholder="Enter new username" autocomplete="off" spellcheck="false" autocapitalize="off">
+          </div>
+          <div class="pw-field" style="margin-bottom:6px">
+            <label for="cp-new-password">NEW PASSWORD</label>
+            <input class="pw-input" type="password" id="cp-new-password" placeholder="At least 8 characters, including a letter and a number" autocomplete="new-password" oninput="checkPwStrength(this.value)">
+            <button class="pw-eye" type="button" onclick="togglePwField('cp-new-password',this)" aria-label="Show new password"><i class="ti ti-eye"></i></button>
+          </div>
+          <div class="pw-strength" id="pw-strength-bar">
+            <div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div>
+          </div>
+          <div class="pw-strength-label" id="pw-strength-label"><i class="ti ti-shield"></i> Password strength</div>
+          <div class="pw-reqs">
+            <span class="pw-req" id="req-len"><i class="ti ti-circle-dashed"></i> At least 8 characters</span>
+            <span class="pw-req" id="req-num"><i class="ti ti-circle-dashed"></i> Contains a number</span>
+            <span class="pw-req" id="req-case"><i class="ti ti-circle-dashed"></i> Contains a letter</span>
+          </div>
+          <div class="pw-field" style="margin-bottom:5px">
+            <label for="cp-confirm-password">CONFIRM NEW PASSWORD</label>
+            <input class="pw-input" type="password" id="cp-confirm-password" placeholder="Re-enter the new password" autocomplete="new-password">
+            <button class="pw-eye" type="button" onclick="togglePwField('cp-confirm-password',this)" aria-label="Show password confirmation"><i class="ti ti-eye"></i></button>
+          </div>
+        </section>
+
+        <div class="cl admin-credential-note"><i class="ti ti-shield-check"></i><span>Saving updates both credentials. Other signed-in sessions will be invalidated; this browser stays signed in.</span></div>
+        <button class="pw-submit admin-credential-submit" id="cp-save" onclick="changeCredentials()"><i class="ti ti-device-floppy"></i> Save Changes</button>
       </div>
     </div>
       <div style="display:flex;flex-direction:column;gap:16px">
