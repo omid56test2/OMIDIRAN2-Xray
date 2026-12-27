@@ -644,7 +644,24 @@ def _native_twp_account(user_id: str, uplink: int, downlink: int, session_token:
             pass
 
 
-async def _native_twp_session_sweeper() -> None:
+async async def _native_twp_throttle(user_id: str, amount: int) -> None:
+    """Apply the same logical-user Token Bucket used by the Xray WS relays."""
+    if amount <= 0:
+        return
+    profile_id = next(
+        (
+            key for key, link in LINKS.items()
+            if str(link.get("user_group_id") or key) == str(user_id)
+        ),
+        None,
+    )
+    if profile_id is None:
+        return
+    from speed_limit import throttle as throttle_user_bytes
+    await throttle_user_bytes(profile_id, amount)
+
+
+def _native_twp_session_sweeper() -> None:
     """Expire abandoned sessions and promptly revoke sessions after account changes."""
     registry = _native_twp_registry()
     while True:
@@ -2227,6 +2244,7 @@ async def native_twp_create_session(request: Request):
             backend_port=backend_port,
             on_bytes=_native_twp_account,
             is_authorized=_native_webproxy_user_allowed,
+            on_throttle=_native_twp_throttle,
         )
     except Exception as exc:
         logger.exception("Could not create native Web Proxy session.")
