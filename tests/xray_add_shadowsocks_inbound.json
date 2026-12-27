@@ -1,0 +1,21 @@
+{
+  "inbounds": [
+    {
+      "tag": "omid-shadowsocks-smoke",
+      "listen": "127.0.0.1",
+      "port": 10004,
+      "protocol": "shadowsocks",
+      "settings": {
+        "network": "tcp",
+        "method": "aes-256-gcm",
+        "password": "omid-smoke-master-secret",
+        "users": []
+      },
+      "streamSettings": {
+        "method": "websocket",
+        "security": "none",
+        "wsSettings": { "path": "/shadowsocks-smoke" }
+      }
+    }
+  ]
+}
