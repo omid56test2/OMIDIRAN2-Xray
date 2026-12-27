@@ -3115,6 +3115,59 @@ async def list_inbounds(request: Request, _=Depends(require_auth)):
         item["public_endpoint"] = f"{host}:{int(inbound.get('port') or DEFAULT_PORT)}"
         result.append(item)
 
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        webproxy_assignments = {key: dict(value) for key, value in WEBPROXY_ASSIGNMENTS.items()}
+    webproxy_inbound = inbound_snapshot.get(WEBPROXY_INBOUND_ID) or {
+        "id": WEBPROXY_INBOUND_ID, "remark": "Telegram Web Proxy", "enabled": True,
+    }
+    webproxy_users = []
+    for user_id, assignment in webproxy_assignments.items():
+        group_profiles = [
+            user for uid, user in LINKS.items()
+            if str(user.get("user_group_id") or uid) == str(user_id)
+        ]
+        if not group_profiles:
+            continue
+        label = str(assignment.get("label") or group_profiles[0].get("label") or "User")
+        webproxy_users.append({
+            "user_id": str(user_id),
+            "label": label,
+            "active": any(is_link_allowed(user) for user in group_profiles),
+        })
+    webproxy_users.sort(key=lambda item: item["label"].casefold())
+    hostname = webproxy_public_hostname() or host
+    configured = webproxy_runtime_configured()
+    ready = await webproxy_runtime_ready() if configured else False
+    desired_enabled = bool(webproxy_inbound.get("enabled", True))
+    webproxy_active = desired_enabled and configured and ready
+    internal_port = int(os.environ.get("WEBPROXY_RELAY_PORT", "8080") or 8080)
+    result.append({
+        **webproxy_inbound,
+        "id": WEBPROXY_INBOUND_ID,
+        "remark": "Telegram Web Proxy",
+        "protocol": "telegram-webproxy",
+        "family": "telegram",
+        "transport": "TLS + WebSocket",
+        "security": "TLS",
+        "domain": hostname,
+        "public_host": hostname,
+        "public_port": 443,
+        "internal_port": internal_port,
+        "bridge_url": f"https://{hostname}/",
+        "configured": configured,
+        "ready": ready,
+        "enabled": desired_enabled,
+        "active": webproxy_active,
+        "status": "Active" if webproxy_active else ("Disabled" if not desired_enabled else ("Offline" if configured else "Not configured")),
+        "assigned_users": webproxy_users,
+        "users_count": len(webproxy_users),
+        "active_users": sum(1 for user in webproxy_users if user["active"]),
+        "readonly": True,
+        "managed_by_system": True,
+        "runtime_mode": "telegram-tproxy-server",
+        "runtime_note": "Official Telegram WEB relay with a private MTProxy backend. Its profile is separate from Xray subscriptions.",
+    })
+
     return {
         "inbounds": result,
         "supported_protocols": [item.get("protocol") for item in result],
@@ -3133,10 +3186,38 @@ async def create_inbound(request: Request, _=Depends(require_auth)):
 
 @app.patch("/api/inbounds/{inbound_id}")
 async def update_inbound(inbound_id: str, request: Request, _=Depends(require_auth)):
-    raise HTTPException(
-        status_code=403,
-        detail="The four built-in Inbounds are read-only and cannot be edited.",
-    )
+    if inbound_id != WEBPROXY_INBOUND_ID:
+        raise HTTPException(
+            status_code=403,
+            detail="The four Xray Inbounds are read-only and cannot be edited.",
+        )
+    body = await request.json()
+    enabled = bool(body.get("enabled"))
+    if enabled and not webproxy_runtime_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Set WEBPROXY_ENABLED=1 and WEBPROXY_PUBLIC_HOSTNAME before enabling Telegram Web Proxy.",
+        )
+    async with INBOUNDS_LOCK:
+        inbound = INBOUNDS.get(WEBPROXY_INBOUND_ID)
+        if not inbound:
+            raise HTTPException(status_code=404, detail="Telegram Web Proxy Inbound not found.")
+        previous_enabled = bool(inbound.get("enabled", True))
+        inbound["enabled"] = enabled
+        inbound["updated_at"] = datetime.now().astimezone().isoformat()
+    await save_state()
+    try:
+        if webproxy_runtime_configured() and await webproxy_runtime_ready():
+            await sync_webproxy_profile_file(reload_runtime=True)
+        elif enabled:
+            raise RuntimeError("Telegram Web Proxy relay is not ready.")
+    except Exception as exc:
+        async with INBOUNDS_LOCK:
+            INBOUNDS[WEBPROXY_INBOUND_ID]["enabled"] = previous_enabled
+        await save_state()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    log_activity("system", f"Telegram Web Proxy Inbound {'enabled' if enabled else 'disabled'}", "ok")
+    return {"ok": True, "enabled": enabled}
 
 
 @app.delete("/api/inbounds/{inbound_id}")
@@ -3153,6 +3234,8 @@ async def list_users(request: Request, _=Depends(require_auth)):
     async with INBOUNDS_LOCK:
         inbound_snapshot = {key: dict(value) for key, value in INBOUNDS.items()}
 
+    async with WEBPROXY_ASSIGNMENTS_LOCK:
+        webproxy_assigned_groups = set(WEBPROXY_ASSIGNMENTS)
     users = []
     for link in links_response.get("links", []):
         inbound_id = str(link.get("inbound_id") or "")
@@ -3185,6 +3268,7 @@ async def list_users(request: Request, _=Depends(require_auth)):
             profile["user_connected_ips"] = len(connected_user_ips)
             profile["user_profile_count"] = len(profiles)
             profile["user_sub_token"] = str(first.get("sub_token") or "")
+            profile["webproxy_assigned"] = item["user_id"] in webproxy_assigned_groups
     group_count = len(grouped_profiles)
     return {"users": users, "count": group_count, "profiles_count": len(users)}
 
@@ -3252,6 +3336,14 @@ async def create_user(request: Request, _=Depends(require_auth)):
     body = await request.json()
     inbound_ids = _parse_selected_inbound_ids(body)
     selected_inbounds = await _load_selected_builtin_inbounds(inbound_ids)
+    webproxy_selected = bool(body.get("webproxy_enabled"))
+    if webproxy_selected:
+        async with INBOUNDS_LOCK:
+            webproxy_inbound = dict(INBOUNDS.get(WEBPROXY_INBOUND_ID) or {})
+        if not webproxy_inbound or not webproxy_inbound.get("enabled", True):
+            raise HTTPException(status_code=409, detail="Telegram Web Proxy Inbound is disabled.")
+        if not webproxy_runtime_configured() or not await webproxy_runtime_ready():
+            raise HTTPException(status_code=503, detail="Telegram Web Proxy relay is not configured or ready.")
 
     try:
         limit_value = float(body.get("limit_value") or 0)
@@ -3320,6 +3412,8 @@ async def create_user(request: Request, _=Depends(require_auth)):
             )
             created_ids.append(uid)
             profiles.append(_profile_view(uid, dict(link), inbound, host, scheme, get_public_origin(request)))
+        if webproxy_selected:
+            await _set_user_webproxy_assignment(user_group_id, True)
     except Exception as exc:
         for created_id in created_ids:
             await remove_link(created_id)
