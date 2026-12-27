@@ -2584,6 +2584,7 @@ function renderConns(){
     group.longestSession=Math.max(0,...group.sessions.map(c=>connectionDurationSeconds(c.connected_at)));
     group.maxUsage=Math.max(0,...group.sessions.map(c=>Number(c.user_usage_percent)||0));
     group.users=Array.from(new Set(group.sessions.map(c=>String(c.label||'Unknown user'))));
+    group.userCount=new Set(group.sessions.map(c=>String(c.user_id||c.label||'unknown'))).size;
     group.protocols=Array.from(new Set(group.sessions.map(c=>String(c.protocol||c.transport||'unknown'))));
   });
   groups.sort((a,b)=>{
@@ -2615,7 +2616,6 @@ function renderConns(){
     const ip=group.ip;
     const expanded=expandedConnectionIps.has(ip);
     const groupId='conn-ip-sessions-'+index;
-    const protocolMarkup=group.protocols.map(p=>protoBadge(p)).join('');
     const userSummary=group.users.slice(0,3).map(esc).join(' · ')+(group.users.length>3?' +'+(group.users.length-3):'');
     const sessionsMarkup=group.sessions.map(c=>{
       const label=String(c.label||'Unknown user');
@@ -2650,6 +2650,7 @@ function renderConns(){
           '<span><i class="ti ti-clock"></i> '+esc(dur)+'</span>'+
           '<span><i class="ti ti-calendar-time"></i> '+esc(connectedText)+'</span>'+
         '</div>'+
+        '<div class="conn-session-note">Session traffic may reset on reconnect</div>'+
       '</article>';
     }).join('');
     return '<article class="conn-ip-group">'+
@@ -2660,7 +2661,7 @@ function renderConns(){
         '</div>'+
         '<div class="conn-ip-group-counts">'+
           '<span><strong>'+group.sessions.length+'</strong> sessions</span>'+
-          '<span><strong>'+group.users.length+'</strong> users</span>'+
+          '<span><strong>'+group.userCount+'</strong> users</span>'+
           '<span><strong>'+esc(fmtB(group.bytes))+'</strong> traffic</span>'+
         '</div>'+
         '<button class="conn-ip-group-toggle" type="button" data-expand-conn-ip="'+esc(ip)+'" aria-expanded="'+(expanded?'true':'false')+'" aria-controls="'+groupId+'" aria-label="'+(expanded?'Hide':'Show')+' sessions for '+esc(ip)+'">'+
