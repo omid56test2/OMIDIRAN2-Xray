@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run-container.sh"
 DOCKERFILE = ROOT / "Dockerfile"
 HOST_DETECTOR = ROOT / "scripts" / "detect-public-host.py"
+PORT_ALLOCATOR = ROOT / "scripts" / "resolve-webproxy-ports.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "webproxy-container.yml"
 
 
@@ -22,6 +23,7 @@ class WebProxyContainerTests(unittest.TestCase):
         cls.script = SCRIPT.read_text(encoding="utf-8")
         cls.dockerfile = DOCKERFILE.read_text(encoding="utf-8")
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
+        cls.port_allocator = PORT_ALLOCATOR.read_text(encoding="utf-8")
 
     def test_container_supervisor_has_valid_bash_syntax(self):
         bash = shutil.which("bash")
@@ -88,6 +90,7 @@ class WebProxyContainerTests(unittest.TestCase):
             self.workflow.index("name: Publish tested image to GitHub Container Registry"),
         )
         self.assertIn("scripts/detect-public-host.py", self.workflow)
+        self.assertIn("scripts/resolve-webproxy-ports.sh", self.workflow)
 
     def test_official_relay_and_mtproxy_binaries_are_built_and_copied(self):
         self.assertIn("telegramdesktop/tproxy-server", self.dockerfile)
@@ -96,12 +99,55 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn("COPY --from=mtproxy-builder /out/mtproto-proxy /usr/local/bin/mtproto-proxy", self.dockerfile)
         self.assertIn("go test ./...", self.dockerfile)
 
+    def _resolve_ports(self, extra_env=None):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash is unavailable on this test host")
+        env = {"PATH": os.environ.get("PATH", "")}
+        env.update(extra_env or {})
+        command = (
+            'source "$1"; '
+            'resolve_webproxy_ports || exit $?; '
+            'printf "%s\\n" "$PUBLIC_PORT" "$APP_PORT" "$RELAY_PORT" '
+            '"$ADMIN_PORT" "$BACKEND_PORT" "$STATS_PORT"'
+        )
+        return subprocess.run(
+            [bash, "-c", command, "port-test", str(PORT_ALLOCATOR)],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+
+    def test_internal_ports_avoid_altare_public_port_8080(self):
+        result = self._resolve_ports({"PORT": "8080"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ports = [int(value) for value in result.stdout.splitlines()]
+        self.assertEqual(ports[0], 8080)
+        self.assertEqual(len(ports), len(set(ports)))
+        self.assertEqual(ports[2], 18000)  # relay gets an automatic private fallback
+        self.assertEqual(ports[1], 8100)
+        self.assertEqual(ports[3:], [8081, 2398, 8888])
+
+    def test_standard_public_port_keeps_preferred_internal_ports(self):
+        result = self._resolve_ports({"PORT": "8000"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [int(value) for value in result.stdout.splitlines()],
+            [8000, 8100, 8080, 8081, 2398, 8888],
+        )
+
+    def test_explicit_internal_port_collision_fails_with_clear_error(self):
+        result = self._resolve_ports({
+            "PORT": "8080",
+            "WEBPROXY_RELAY_PORT": "8080",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("configured port 8080 for relay conflicts with public", result.stderr)
+
     def test_private_backends_and_panel_upstream_use_loopback_only(self):
-        self.assertIn('APP_PORT="${WEBPROXY_APP_PORT:-8100}"', self.script)
-        self.assertIn('RELAY_PORT="${WEBPROXY_RELAY_PORT:-8080}"', self.script)
-        self.assertIn('ADMIN_PORT="${WEBPROXY_ADMIN_PORT:-8081}"', self.script)
-        self.assertIn('BACKEND_PORT="${WEBPROXY_BACKEND_PORT:-2398}"', self.script)
-        self.assertIn('STATS_PORT="${WEBPROXY_STATS_PORT:-8888}"', self.script)
+        self.assertIn('APP_PORT|app|WEBPROXY_APP_PORT|8100', self.port_allocator)
+        self.assertIn('RELAY_PORT|relay|WEBPROXY_RELAY_PORT|8080', self.port_allocator)
+        self.assertIn('ADMIN_PORT|admin|WEBPROXY_ADMIN_PORT|8081', self.port_allocator)
+        self.assertIn('BACKEND_PORT|mtproxy|WEBPROXY_BACKEND_PORT|2398', self.port_allocator)
+        self.assertIn('STATS_PORT|stats|WEBPROXY_STATS_PORT|8888', self.port_allocator)
         self.assertIn('f"http://127.0.0.1:{os.environ[\'WEBPROXY_APP_PORT\']}"', self.script)
         self.assertIn('f"127.0.0.1:{os.environ[\'WEBPROXY_RELAY_PORT\']}"', self.script)
         self.assertIn('f"127.0.0.1:{os.environ[\'WEBPROXY_ADMIN_PORT\']}"', self.script)
