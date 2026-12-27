@@ -48,8 +48,10 @@ is required on supported hosts:
 - Railway: reads the hostname from `RAILWAY_PUBLIC_DOMAIN`.
 - Render: reads `RENDER_EXTERNAL_HOSTNAME` or `RENDER_EXTERNAL_URL`.
 
-`WEBPROXY_PUBLIC_HOSTNAME` is an optional override for operators who deliberately
-want a different public hostname. `WEBPROXY_ENABLED=0` is an explicit opt-out;
+`PUBLIC_HOSTNAME` or `WEBPROXY_PUBLIC_HOSTNAME` is an optional override
+for operators who deliberately want a different public hostname; the resolved
+value is shared by the panel's Xray/subscription links and the WEB Proxy relay.
+`WEBPROXY_ENABLED=0` is an explicit opt-out;
 ordinary users do not need to set either variable. If no supported public
 hostname is available, or the runtime is not x86_64, the container keeps the
 panel online and leaves the WEB Proxy service unavailable instead of preventing
@@ -82,10 +84,13 @@ a single published service port, do not enable this relay stack there until an
 isolated backend network or host firewall is available.
 
 The domain must reach the container gateway at `PORT`, with TLS terminated by
-the hosting ingress and WebSocket upgrades enabled. The gateway forwards all
-paths through the relay; the relay then forwards normal dashboard paths to the
-private panel app. This ensures the bridge and ordinary panel requests share the
-same public origin and routing stack.
+the hosting ingress and WebSocket upgrades enabled. Nginx explicitly forwards the
+canonical detected public hostname in both `Host` and `X-Forwarded-Host`;
+the reference relay validates `Host` against its configured public hostname,
+so passing an ingress node hostname would cause bridge requests to be rejected.
+The relay then forwards normal dashboard paths to the private panel app. The same
+canonical hostname is also exported as `PUBLIC_HOSTNAME` and used by the panel
+for all four Xray links and subscription URLs.
 
 ## Panel integration
 
@@ -156,10 +161,15 @@ until the relay/backend is isolated or usage is attributed in the relay.
 - The stock official MTProxy build is currently x86_64-only. The main panel can
   still build for other supported architectures, but enabling WEB proxy mode on
   a non-x86_64 runtime fails explicitly.
-- Some container hosts use 1:1 NAT. MTProxy can silently stall if it advertises
-  or derives keys for the wrong address. Set `WEBPROXY_NAT_INFO` only after
-  confirming the container's local address and the public egress address used
-  for Telegram traffic.
+- Some container hosts use 1:1 NAT. At startup the container now detects
+  the local IPv4 route to Telegram and probes the public egress IPv4 address
+  using IP-echo services, then automatically supplies MTProxy's
+  `--nat-info local-ip:public-ip` option. This is required because MTProxy can
+  accept the initial handshake but silently stall every stream when the
+  middle-end sees a different source address. If outbound IP-echo services are
+  blocked, provide `WEBPROXY_NAT_INFO=local-ip:public-ip` as an explicit
+  environment override; startup fails clearly rather than advertising a proxy
+  that cannot carry traffic.
 - Telegram's `proxy-secret` and `proxy-multi.conf` are downloaded and checked
   at startup. Restart the service to refresh them in this phase.
 - The panel's persistent `DATA_DIR` must be mounted. WEB profile secrets and
