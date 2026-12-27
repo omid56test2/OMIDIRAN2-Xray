@@ -5,6 +5,7 @@ import os
 import hashlib
 import hmac
 import secrets
+import signal
 import string
 import time
 import aiofiles
@@ -589,7 +590,13 @@ def _request_webproxy_supervisor_reload_sync(timeout: float = 40.0) -> None:
         raise RuntimeError("The recorded supervisor PID does not match the WEB Proxy container entrypoint.")
 
     request_id = secrets.token_hex(16)
-    _write_webproxy_profiles_sync(request_path, {"request_id": request_id})
+    temporary = request_path.with_name(request_path.name + f".{os.getpid()}.tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(request_id + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, request_path)
     try:
         os.kill(supervisor_pid, signal.SIGUSR1)
     except OSError as exc:
@@ -709,7 +716,7 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
             raise HTTPException(status_code=409, detail="Telegram Web Proxy Inbound is disabled.")
         if not webproxy_runtime_configured() or not await webproxy_runtime_ready():
             raise HTTPException(status_code=503, detail="Telegram Web Proxy relay is not configured or ready.")
-    async with WEBPROXY_RUNTIME_LOCK:
+    async with WEBPROXY_MUTATION_LOCK:
         async with WEBPROXY_ASSIGNMENTS_LOCK:
             previous = dict(WEBPROXY_ASSIGNMENTS.get(user_id) or {})
             if assigned:
@@ -731,10 +738,8 @@ async def _set_user_webproxy_assignment(user_id: str, assigned: bool) -> None:
             async with WEBPROXY_ASSIGNMENTS_LOCK:
                 if previous:
                     WEBPROXY_ASSIGNMENTS[user_id] = previous
-                elif assigned:
-                    WEBPROXY_ASSIGNMENTS.pop(user_id, None)
                 else:
-                    WEBPROXY_ASSIGNMENTS[user_id] = previous
+                    WEBPROXY_ASSIGNMENTS.pop(user_id, None)
             await save_state()
             try:
                 await sync_webproxy_profile_file(reload_runtime=True)
@@ -859,6 +864,7 @@ WEBPROXY_INBOUND_ID = "builtin-telegram-webproxy"
 WEBPROXY_ASSIGNMENTS: dict[str, dict] = {}
 WEBPROXY_ASSIGNMENTS_LOCK = asyncio.Lock()
 WEBPROXY_RUNTIME_LOCK = asyncio.Lock()
+WEBPROXY_MUTATION_LOCK = asyncio.Lock()
 SUBS: dict = {}
 SUBS_LOCK = asyncio.Lock()
 
