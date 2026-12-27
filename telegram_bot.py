@@ -47,6 +47,7 @@ from main import (
     get_host, fmt_bytes, is_link_allowed, is_link_expired,
     logger, save_state,
     PROTOCOLS, DEFAULT_PROTOCOL, FINGERPRINTS, DEFAULT_FINGERPRINT,
+    BUILTIN_INBOUND_IDS,
     normalize_protocol, split_protocol,
     DEFAULT_ALPN_BY_PROTOCOL, DEFAULT_PORT, DEFAULT_SPEED_LIMIT,
     MIN_PORT, MAX_PORT, parse_size_to_bytes, parse_speed_to_bytes,
@@ -698,7 +699,7 @@ def _traffic_chart_points(hours: int = 24) -> tuple[list[str], list[int]]:
 # ═══════════════════════════════════════════════════════════════════════════
 #  HELPERS
 # ═══════════════════════════════════════════════════════════════════════════
-WIZARD_STEPS = ["label", "protocol", "transport", "fingerprint", "alpn", "port", "volume", "speed", "iplimit", "days"]
+WIZARD_STEPS = ["label", "custom_uid", "protocol", "transport", "volume", "speed", "iplimit", "days"]
 
 PROTOCOL_LABELS = {
     "vless-ws": "VLESS + WebSocket",
@@ -710,12 +711,14 @@ PROTOCOL_LABELS = {
     "trojan-ws": "Trojan + WebSocket",
     "trojan-xhttp-packet-up": "Trojan + XHTTP · packet-up",
     "trojan-xhttp-stream-up": "Trojan + XHTTP · stream-up",
+    "shadowsocks-ws": "Shadowsocks + WebSocket",
 }
 
 PROTOCOL_FAMILY_LABELS = {
     "vless": "🔵 VLESS",
     "vmess": "🟣 VMess",
     "trojan": "🟠 Trojan",
+    "shadowsocks": "⚫ Shadowsocks",
 }
 
 TRANSPORT_LABELS = {
@@ -1045,18 +1048,23 @@ def _confirm_reset_kb(uid: str):
     ]}
 
 def _edit_menu_kb(uid: str):
-    return {"inline_keyboard": [
+    rows = [
         [{"text": "🏷 نام", "callback_data": f"e:label:{uid}"},
          {"text": "📦 سهمیه", "callback_data": f"e:quota:{uid}"}],
         [{"text": "📅 انقضا", "callback_data": f"e:expiry:{uid}"},
          {"text": "🚀 سرعت", "callback_data": f"e:speed:{uid}"}],
         [{"text": "👥 آی‌پی", "callback_data": f"e:iplimit:{uid}"},
          {"text": "🔑 Sub Token", "callback_data": f"e:token:{uid}"}],
-        [{"text": "🎭 Fingerprint", "callback_data": f"e:fp:{uid}"},
-         {"text": "🔤 ALPN", "callback_data": f"e:alpn:{uid}"}],
-        [{"text": "🔌 پورت", "callback_data": f"e:port:{uid}"}],
-        [{"text": "⬅ بازگشت", "callback_data": f"view:{uid}"}],
-    ]}
+    ]
+    if LINKS.get(uid, {}).get("inbound_id") not in BUILTIN_INBOUND_IDS:
+        rows.extend([
+            [{"text": "🎭 Fingerprint", "callback_data": f"e:fp:{uid}"},
+             {"text": "🔤 ALPN", "callback_data": f"e:alpn:{uid}"}],
+            [{"text": "🔌 پورت", "callback_data": f"e:port:{uid}"}],
+        ])
+    rows.append([{"text": "⬅ بازگشت", "callback_data": f"view:{uid}"}])
+    return {"inline_keyboard": rows}
+
 
 def _quota_kb(uid):
     return {"inline_keyboard": [
@@ -1244,20 +1252,23 @@ def _export_kb():
 def _wizard_cancel_kb():
     return {"inline_keyboard": [[{"text":"❌ انصراف","callback_data":"w:cancel"}]]}
 
+def _wizard_custom_uid_kb():
+    return {"inline_keyboard": [
+        [{"text": "⏭ بدون UID دلخواه", "callback_data": "w:skip:custom_uid"}],
+        [{"text": "❌ انصراف", "callback_data": "w:cancel"}],
+    ]}
+
 def _wizard_protocol_kb():
     rows = [
         [{"text": PROTOCOL_FAMILY_LABELS[family], "callback_data": f"w:family:{family}"}]
-        for family in ("vless", "vmess", "trojan")
+        for family in ("vless", "vmess", "trojan", "shadowsocks")
     ]
     rows.append([{"text":"❌ انصراف","callback_data":"w:cancel"}])
     return {"inline_keyboard": rows}
 
 
 def _wizard_transport_kb(family: str):
-    rows = [
-        [{"text": TRANSPORT_LABELS[transport], "callback_data": f"w:transport:{family}:{transport}"}]
-        for transport in ("ws", "packet-up", "stream-up")
-    ]
+    rows = [[{"text": TRANSPORT_LABELS["ws"], "callback_data": f"w:transport:{family}:ws"}]]
     rows.append([{"text":"⬅ خانواده پروتکل", "callback_data":"w:back:family"}])
     rows.append([{"text":"❌ انصراف","callback_data":"w:cancel"}])
     return {"inline_keyboard": rows}
@@ -1380,8 +1391,9 @@ def _wizard_prompt(step: str, data: dict) -> str:
     n = WIZARD_STEPS.index(step) + 1 if step in WIZARD_STEPS else len(WIZARD_STEPS)
     head = f"🧩 ساخت کانفیگ — {n}/{len(WIZARD_STEPS)}\n\n"
     m = {
-        "label": "✏️ اسم کانفیگ:",
-        "protocol": "🌐 خانواده پروتکل:",
+        "label": "✏️ اسم کاربر:",
+        "custom_uid": "🏷 UID دلخواه Xray Stats (اختیاری؛ مثال: telegram-12345-iran5090):",
+        "protocol": "🌐 Inbound:",
         "transport": "🚚 ترنسپورت:",
         "fingerprint": "🖐 Fingerprint:",
         "alpn": "🔤 ALPN (یا تایپ کن):",
@@ -1637,10 +1649,14 @@ async def _handle_message(msg: dict):
     if action == "wizard" and text:
         step = pending["step"]; data = pending["data"]
         if step == "label":
-            data["label"] = text[:60] or "کانفیگ"
+            data["label"] = text[:60] or "User"
+            pending["step"] = "custom_uid"
+            await _send(chat_id, _wizard_prompt("custom_uid", data), _wizard_custom_uid_kb()); return
+        if step == "custom_uid":
+            data["custom_uid"] = re.sub(r"[\x00-\x1f\x7f]", "", text).strip()[:64]
             pending["step"] = "protocol"
             await _send(chat_id, _wizard_prompt("protocol", data), _wizard_protocol_kb()); return
-        if step in ("protocol", "transport", "fingerprint"):
+        if step in ("protocol", "transport"):
             if step == "protocol":
                 kb = _wizard_protocol_kb()
             elif step == "transport":
@@ -2579,6 +2595,11 @@ async def _handle_callback(cb: dict):
             await _edit(chat_id, message_id, "این مرحله منقضی شده.", _main_menu_kb()); return
         step = pending["step"]; wd = pending["data"]
 
+        if data == "w:skip:custom_uid" and step == "custom_uid":
+            wd["custom_uid"] = ""
+            pending["step"] = "protocol"
+            await _edit(chat_id, message_id, _wizard_prompt("protocol", wd), _wizard_protocol_kb()); return
+
         if data == "w:back:family" and step == "transport":
             wd.pop("protocol_family", None)
             pending["step"] = "protocol"
@@ -2586,7 +2607,7 @@ async def _handle_callback(cb: dict):
 
         if data.startswith("w:family:") and step == "protocol":
             family = data.split(":", 2)[2]
-            if family not in ("vless", "vmess", "trojan"):
+            if family not in ("vless", "vmess", "trojan", "shadowsocks"):
                 family = "vless"
             wd["protocol_family"] = family
             pending["step"] = "transport"
@@ -2594,14 +2615,13 @@ async def _handle_callback(cb: dict):
 
         if data.startswith("w:transport:") and step == "transport":
             _, _, family, transport = data.split(":", 3)
-            if family not in ("vless", "vmess", "trojan"):
+            if family not in ("vless", "vmess", "trojan", "shadowsocks"):
                 family = "vless"
-            if transport not in ("ws", "packet-up", "stream-up"):
-                transport = "ws"
-            proto = f"{family}-ws" if transport == "ws" else f"{family}-xhttp-{transport}"
-            wd["protocol"] = proto if proto in PROTOCOLS else DEFAULT_PROTOCOL
-            pending["step"] = "fingerprint"
-            await _edit(chat_id, message_id, _wizard_prompt("fingerprint", wd), _wizard_fp_kb()); return
+            proto = f"{family}-ws"
+            allowed = {"vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws"}
+            wd["protocol"] = proto if proto in allowed else DEFAULT_PROTOCOL
+            pending["step"] = "volume"
+            await _edit(chat_id, message_id, _wizard_prompt("volume", wd), _wizard_unlimited_kb("volume")); return
 
         if data.startswith("w:fp:") and step == "fingerprint":
             fp = data.split(":", 2)[2]
@@ -2649,6 +2669,7 @@ async def _handle_callback(cb: dict):
                 port=wd.get("port", DEFAULT_PORT),
                 ip_limit=wd.get("ip_limit", 0),
                 speed_limit_bytes=wd.get("speed_limit_bytes", 0),
+                custom_uid=wd.get("custom_uid", ""),
             )
             _pending.pop(chat_id, None)
             await _edit(chat_id, message_id, f"✅ ساخته شد.\n\n{_format_detail(uid, link)}",
