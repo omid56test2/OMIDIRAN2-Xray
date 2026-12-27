@@ -153,6 +153,10 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         }))
         user_id = created["user_id"]
         first_profile_id = created["profiles"][0]["uuid"]
+        for profile in created["profiles"]:
+            main.LINKS[profile["uuid"]]["used_bytes"] = 1234
+            main.LINKS[profile["uuid"]]["up_bytes"] = 500
+            main.LINKS[profile["uuid"]]["down_bytes"] = 734
 
         await main.update_link(first_profile_id, make_request({
             "label": "After edit",
@@ -165,6 +169,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
             "speed_limit_value": 9,
             "speed_limit_unit": "MBIT",
             "sub_token": "OMID-UPDATED",
+            "active": False,
+            "reset_usage": True,
         }))
 
         grouped = [
@@ -181,6 +187,10 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({link["expires_at"] for link in grouped}), 1)
         self.assertEqual(len({link["speed_limit_bytes"] for link in grouped}), 1)
         self.assertGreater(grouped[0]["speed_limit_bytes"], 0)
+        self.assertEqual({link["active"] for link in grouped}, {False})
+        self.assertEqual({link["used_bytes"] for link in grouped}, {0})
+        self.assertEqual({link["up_bytes"] for link in grouped}, {0})
+        self.assertEqual({link["down_bytes"] for link in grouped}, {0})
 
     async def test_custom_uid_must_be_unique_between_logical_users(self):
         first = await main.create_user(make_request({
