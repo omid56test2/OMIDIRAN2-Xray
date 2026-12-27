@@ -115,6 +115,15 @@ class NativeRelayCryptoTests(unittest.TestCase):
         self.assertIn("return new Promise((resolve,reject)=>{", relay.BRIDGE_HTML)
         self.assertIn("websocket closed during setup", relay.BRIDGE_HTML)
 
+    def test_bridge_requires_canonical_android_nonce_and_loopback_parent_origin(self):
+        self.assertIn(
+            "const androidNonce=/^#android=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]||'';",
+            relay.BRIDGE_HTML,
+        )
+        self.assertIn("source.origin!==event.origin", relay.BRIDGE_HTML)
+        self.assertIn("keys.length!==2", relay.BRIDGE_HTML)
+        self.assertIn("source.hostname!=='127.0.0.1'", relay.BRIDGE_HTML)
+
     def test_bridge_releases_server_session_when_carrier_fails(self):
         html, _csp = relay.render_bridge_page(
             "proxy.example.test", "bootstrap-token-for-rendering"
@@ -414,6 +423,29 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(writer.closed)
         self.assertTrue(writer.waited)
+
+    async def test_native_inbound_reports_backend_ready_not_end_to_end_active(self):
+        request = type(
+            "Request",
+            (),
+            {"headers": {"host": "proxy.example.test"}},
+        )()
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+        }, clear=False), patch.object(
+            main, "webproxy_runtime_ready", new=AsyncMock(return_value=True)
+        ):
+            result = await main.list_inbounds(request, None)
+
+        webproxy = next(
+            item for item in result["inbounds"]
+            if item["id"] == main.WEBPROXY_INBOUND_ID
+        )
+        self.assertTrue(webproxy["active"])
+        self.assertEqual(webproxy["status"], "Backend ready")
+        self.assertIn("not verified", webproxy["runtime_health"])
 
     async def test_native_user_assignment_never_requests_supervisor_reload(self):
         with patch.dict(os.environ, {
