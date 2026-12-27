@@ -25,7 +25,9 @@ import logging
 import re
 
 from inbound_registry import (
+    BUILTIN_INBOUND_BY_PROTOCOL,
     BUILTIN_INBOUND_IDS,
+    CREATABLE_PROTOCOLS,
     create_inbound_record,
     ensure_builtin_inbounds,
     ensure_legacy_inbound,
@@ -1819,19 +1821,28 @@ async def make_link(
         port = DEFAULT_PORT
     async with INBOUND_ASSIGN_LOCK:
         async with INBOUNDS_LOCK:
-            if inbound_id:
-                selected_inbound = INBOUNDS.get(str(inbound_id))
-                if selected_inbound is None:
-                    raise ValueError("Inbound not found")
-                if not selected_inbound.get("enabled", True):
-                    raise ValueError("Inbound is disabled")
-                protocol = normalize_protocol(selected_inbound.get("protocol"))
-                port = int(selected_inbound.get("port") or DEFAULT_PORT)
-                fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
-                alpn = str(selected_inbound.get("alpn") or alpn)
-                inbound_id = str(selected_inbound["id"])
-            else:
-                inbound_id = ensure_legacy_inbound(INBOUNDS, protocol, port)
+            selected_id = str(inbound_id or BUILTIN_INBOUND_BY_PROTOCOL.get(protocol) or "")
+            if selected_id not in BUILTIN_INBOUND_IDS:
+                raise ValueError("New users can only use the four built-in WebSocket Inbounds.")
+            selected_inbound = INBOUNDS.get(selected_id)
+            if (
+                selected_inbound is None
+                or selected_inbound.get("source") != "builtin"
+                or not selected_inbound.get("readonly")
+            ):
+                raise ValueError("The selected built-in Inbound is not initialized.")
+            if not selected_inbound.get("enabled", True):
+                raise ValueError("The selected Inbound is disabled.")
+            selected_protocol = normalize_protocol(selected_inbound.get("protocol"))
+            if selected_protocol not in CREATABLE_PROTOCOLS:
+                raise ValueError("Only the four built-in WebSocket protocols can be assigned.")
+            if inbound_id and selected_protocol != protocol:
+                raise ValueError("Selected Inbound protocol does not match the requested profile.")
+            protocol = selected_protocol
+            port = int(selected_inbound.get("port") or DEFAULT_PORT)
+            fingerprint = str(selected_inbound.get("fingerprint") or fingerprint)
+            alpn = str(selected_inbound.get("alpn") or alpn)
+            inbound_id = selected_id
         uid = generate_uuid()
         protocol_family = split_protocol(protocol)[0]
         trojan_password = generate_trojan_password() if protocol_family == "trojan" else ""
@@ -1994,54 +2005,71 @@ async def remove_sub_group(sub_id: str) -> str | None:
 @app.post("/api/links")
 async def create_link(request: Request, _=Depends(require_auth)):
     body = await request.json()
-    lv = float(body.get("limit_value") or 0)
-    lu = body.get("limit_unit") or "GB"
-    limit_bytes = 0 if lv <= 0 else parse_size_to_bytes(lv, lu)
-    exp_days = int(body.get("expires_days") or 0)
-    expires_at = (datetime.now() + timedelta(days=exp_days)).isoformat() if exp_days > 0 else None
+    protocol = normalize_protocol(body.get("protocol") or DEFAULT_PROTOCOL)
+    if protocol not in CREATABLE_PROTOCOLS:
+        raise HTTPException(
+            status_code=400,
+            detail="New users can only use VLESS, VMess, Trojan or Shadowsocks over WebSocket.",
+        )
+    inbound_id = BUILTIN_INBOUND_BY_PROTOCOL.get(protocol)
+    if not inbound_id:
+        raise HTTPException(status_code=400, detail="A matching built-in Inbound is unavailable.")
+
     try:
+        lv = float(body.get("limit_value") or 0)
+        lu = body.get("limit_unit") or "GB"
+        limit_bytes = 0 if lv <= 0 else parse_size_to_bytes(lv, lu)
+        exp_days = int(body.get("expires_days") or 0)
+        if min(lv, exp_days) < 0:
+            raise ValueError("quota or expiry cannot be negative")
+        expires_at = (datetime.now() + timedelta(days=exp_days)).isoformat() if exp_days > 0 else None
         port = int(body.get("port") or DEFAULT_PORT)
-    except (TypeError, ValueError):
-        port = DEFAULT_PORT
-    try:
         ip_limit = int(body.get("ip_limit") or 0)
+        sv = float(body.get("speed_limit_value") or 0)
+        su = body.get("speed_limit_unit") or "MBIT"
+        if min(port, ip_limit, sv) < 0:
+            raise ValueError("port, IP limit or speed cannot be negative")
+        speed_limit_bytes = 0 if sv <= 0 else parse_speed_to_bytes(sv, su)
     except (TypeError, ValueError):
-        ip_limit = 0
+        raise HTTPException(status_code=400, detail="Invalid quota, expiry, port, IP or speed value.")
 
-    sv = float(body.get("speed_limit_value") or 0)
-    su = body.get("speed_limit_unit") or "MBIT"
-    speed_limit_bytes = 0 if sv <= 0 else parse_speed_to_bytes(sv, su)
-
-    # Validate sub_token
     sub_token_raw = str(body.get("sub_token") or "").strip()
     ok, result = normalize_sub_token(sub_token_raw)
     if not ok:
         raise HTTPException(status_code=400, detail=result)
     sub_token = result
 
-    uid, link = await make_link(
-        label=body.get("label") or "New Link",
-        limit_bytes=limit_bytes,
-        expires_at=expires_at,
-        note=body.get("note") or "",
-        sub_id=body.get("sub_id") or None,
-        protocol=body.get("protocol") or DEFAULT_PROTOCOL,
-        fingerprint=body.get("fingerprint") or DEFAULT_FINGERPRINT,
-        alpn=body.get("alpn") or "",
-        port=port,
-        ip_limit=ip_limit,
-        speed_limit_bytes=speed_limit_bytes,
-        sub_token=sub_token,
-    )
+    try:
+        uid, link = await make_link(
+            label=body.get("label") or "New Link",
+            limit_bytes=limit_bytes,
+            expires_at=expires_at,
+            note=body.get("note") or "",
+            sub_id=body.get("sub_id") or None,
+            protocol=protocol,
+            fingerprint=body.get("fingerprint") or DEFAULT_FINGERPRINT,
+            alpn=body.get("alpn") or "",
+            port=port,
+            ip_limit=ip_limit,
+            speed_limit_bytes=speed_limit_bytes,
+            sub_token=sub_token,
+            inbound_id=inbound_id,
+            user_group_id=generate_uuid(),
+            custom_uid=body.get("custom_uid") or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     host = get_host(request)
     scheme = get_scheme(request)
     sub_slug = sub_token if sub_token else uid
+    client_link = vless_link_for_link(link, uid, host)
     return {
         "uuid": uid,
         **link,
         "expired": False,
-        "vless_link": vless_link_for_link(link, uid, host),
+        "client_link": client_link,
+        "vless_link": client_link,
         "sub_url": f"{scheme}://{host}/sub/{sub_slug}",
     }
 
