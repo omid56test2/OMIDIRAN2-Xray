@@ -85,7 +85,7 @@ if truthy "$WEBPROXY_NATIVE_RELAY"; then
     python3 - "$BACKEND_SECRET_FILE" <<'PY'
 import os, secrets, sys
 path = sys.argv[1]
-value = secrets.token_hex(16) + "\\n"
+value = secrets.token_hex(16) + "\n"
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(fd, "w", encoding="ascii") as handle:
     handle.write(value)
@@ -341,7 +341,7 @@ PY
 start_mtproxy() {
   local -a args=(/usr/local/bin/mtproto-proxy -u nobody -p "$STATS_PORT" -H "$BACKEND_PORT")
   if truthy "$WEBPROXY_NATIVE_RELAY"; then
-    BACKEND_SECRET="$(tr -d '\\r\\n' < "$BACKEND_SECRET_FILE")"
+    BACKEND_SECRET="$(tr -d '\r\n' < "$BACKEND_SECRET_FILE")"
     [[ "$BACKEND_SECRET" =~ ^[[:xdigit:]]{32}$ ]] || return 1
     args+=(-S "$BACKEND_SECRET")
   else
@@ -427,7 +427,7 @@ trap handle_reload USR1
 
 if ! start_mtproxy; then fail "the official MTProxy backend exited during startup."; fi
 if truthy "$WEBPROXY_NATIVE_RELAY"; then
-  printf 'Telegram WEB proxy: native FastAPI relay with one fixed private MTProxy backend.\\n'
+  printf 'Telegram WEB proxy: native FastAPI relay with one fixed private MTProxy backend.\n'
 else
   if ! start_relay; then fail "the Telegram WEB relay did not become ready."; fi
 fi
