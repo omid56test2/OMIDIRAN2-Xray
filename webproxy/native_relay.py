@@ -48,8 +48,10 @@ MAX_PENDING_PER_STREAM = 8 * 1024 * 1024
 MAX_PENDING_PER_SESSION = 32 * 1024 * 1024
 MAX_PENDING_ITEMS_PER_STREAM = 4096
 MAX_PENDING_ITEMS_PER_SESSION = 16384
+MAX_PENDING_BYTES_GLOBAL = 128 * 1024 * 1024
+MAX_PENDING_ITEMS_GLOBAL = 65536
 SESSION_TTL_SECONDS = 300
-MAX_LIVE_SESSIONS = 2048
+MAX_LIVE_SESSIONS = 512
 MAX_SESSIONS_PER_USER = 8
 HANDSHAKE_TIMEOUT_SECONDS = 15
 BACKEND_CONNECT_TIMEOUT_SECONDS = 8
@@ -354,6 +356,8 @@ class RelaySession:
         self.backend_port = int(backend_port)
         self.on_bytes = on_bytes
         self.is_authorized = is_authorized
+        self._reserve_pending = reserve_pending
+        self._release_pending = release_pending
         self.created_at = time.time()
         self.last_activity = self.created_at
         self.expires_at = self.created_at + SESSION_TTL_SECONDS
@@ -434,6 +438,9 @@ class RelaySession:
                 ):
                     await self._close_stream(stream_id, notify=True)
                     continue
+                if self._reserve_pending is not None and not self._reserve_pending(len(payload), 1):
+                    await self._close_stream(stream_id, notify=True)
+                    continue
                 stream.receive_window -= len(payload)
                 stream.queue.append(bytes(payload))
                 stream.queued_bytes += len(payload)
@@ -500,7 +507,11 @@ class RelaySession:
                 stream.queued_bytes -= len(payload)
                 self._pending_session_bytes -= len(payload)
                 self._pending_session_items -= 1
-                await self._write_client_payload(stream, payload)
+                try:
+                    await self._write_client_payload(stream, payload)
+                finally:
+                    if self._release_pending is not None:
+                        self._release_pending(len(payload), 1)
         except asyncio.CancelledError:
             raise
         except (OSError, asyncio.TimeoutError, ValueError) as exc:
@@ -631,8 +642,11 @@ class RelaySession:
             if task is not None and task is not current and not task.done():
                 task.cancel()
         discarded = sum(len(item) for item in stream.queue)
+        discarded_items = len(stream.queue)
         self._pending_session_bytes = max(0, self._pending_session_bytes - discarded)
-        self._pending_session_items = max(0, self._pending_session_items - len(stream.queue))
+        self._pending_session_items = max(0, self._pending_session_items - discarded_items)
+        if self._release_pending is not None and discarded:
+            self._release_pending(discarded, discarded_items)
         stream.queue.clear()
         stream.queued_bytes = 0
         writer = stream.writer
@@ -664,6 +678,24 @@ class SessionRegistry:
         self._sessions: dict[str, RelaySession] = {}
         self._lock = asyncio.Lock()
         self._used_bootstraps: dict[str, float] = {}
+        self._pending_global_bytes = 0
+        self._pending_global_items = 0
+
+    def _reserve_global_pending(self, amount: int, items: int) -> bool:
+        # All callbacks execute on the owning ASGI event loop, so this
+        # synchronous accounting is atomic with respect to other relay tasks.
+        if (
+            self._pending_global_bytes + amount > MAX_PENDING_BYTES_GLOBAL
+            or self._pending_global_items + items > MAX_PENDING_ITEMS_GLOBAL
+        ):
+            return False
+        self._pending_global_bytes += amount
+        self._pending_global_items += items
+        return True
+
+    def _release_global_pending(self, amount: int, items: int) -> None:
+        self._pending_global_bytes = max(0, self._pending_global_bytes - amount)
+        self._pending_global_items = max(0, self._pending_global_items - items)
 
     def signing_key(self) -> bytes:
         key = self._key_provider()
@@ -698,7 +730,10 @@ class SessionRegistry:
         token = create_session_token(self.signing_key(), host)
         session = RelaySession(
             token, user_id, user_secret, backend_secret, backend_host, backend_port,
-            on_bytes=on_bytes, is_authorized=is_authorized,
+            on_bytes=on_bytes,
+            is_authorized=is_authorized,
+            reserve_pending=self._reserve_global_pending,
+            release_pending=self._release_global_pending,
         )
         async with self._lock:
             if len(self._sessions) >= MAX_LIVE_SESSIONS:
