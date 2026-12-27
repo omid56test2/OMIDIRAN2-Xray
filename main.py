@@ -2302,6 +2302,7 @@ async def native_twp_websocket(ws: WebSocket):
         forwarded_ip = str(ws.client.host)
     connection_id = secrets.token_urlsafe(9)
     connection_ip = forwarded_ip or "Unknown"
+    ip_limit_exceeded = False
     async with NATIVE_TWP_IP_LOCK:
         user_profiles = [
             (key, link) for key, link in LINKS.items()
@@ -2318,25 +2319,46 @@ async def native_twp_websocket(ws: WebSocket):
             for item in connections.values()
             if str(item.get("uuid") or "") in profile_ids and item.get("ip")
         }
-        if ip_limit > 0 and connection_ip not in active_ips and len(active_ips) >= ip_limit:
-            await registry.drop(token, "user_ip_limit")
-            await ws.close(code=1008, reason="IP limit reached")
-            return
-        connections[connection_id] = {
-            "uuid": profile_id,
-            "user_id": session.user_id,
-            "ip": connection_ip,
-            "transport": "telegram-webproxy",
-            "protocol": "telegram-webproxy",
-            "inbound_id": WEBPROXY_INBOUND_ID,
-            "connected_at": datetime.now().isoformat(),
-            "bytes": 0,
-        }
-        NATIVE_TWP_CONNECTIONS[token] = connection_id
-    await ws.accept(subprotocol=expected_protocol)
+        ip_limit_exceeded = (
+            ip_limit > 0 and connection_ip not in active_ips and len(active_ips) >= ip_limit
+        )
+        if not ip_limit_exceeded:
+            connections[connection_id] = {
+                "uuid": profile_id,
+                "user_id": session.user_id,
+                "ip": connection_ip,
+                "transport": "telegram-webproxy",
+                "protocol": "telegram-webproxy",
+                "inbound_id": WEBPROXY_INBOUND_ID,
+                "connected_at": datetime.now().isoformat(),
+                "bytes": 0,
+            }
+            NATIVE_TWP_CONNECTIONS[token] = connection_id
+    if ip_limit_exceeded:
+        await registry.drop(token, "user_ip_limit")
+        await ws.close(code=1008, reason="IP limit reached")
+        return
     try:
+        await ws.accept(subprotocol=expected_protocol)
         while True:
-            message = await ws.receive()
+            receive_task = asyncio.create_task(ws.receive())
+            close_task = asyncio.create_task(session.closed_event.wait())
+            done, pending = await asyncio.wait(
+                {receive_task, close_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if close_task in done and session.closed:
+                if not receive_task.done():
+                    receive_task.cancel()
+                    await asyncio.gather(receive_task, return_exceptions=True)
+                try:
+                    await ws.close(code=1008, reason="session revoked or expired")
+                except Exception:
+                    pass
+                break
+            close_task.cancel()
+            await asyncio.gather(close_task, return_exceptions=True)
+            message = receive_task.result()
             if message.get("type") == "websocket.disconnect":
                 break
             payload = message.get("bytes")
