@@ -150,6 +150,17 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertNotIn("removeInboundFromUser(", DASHBOARD_HTML)
         self.assertNotIn("deleteLink(", DASHBOARD_HTML)
 
+    def test_edit_user_resolves_webproxy_checkbox_before_building_patch_payload(self):
+        start = DASHBOARD_HTML.index("async function saveEditLink")
+        end = DASHBOARD_HTML.index("async function toggleWebProxyInbound", start)
+        editor = DASHBOARD_HTML[start:end]
+        self.assertLess(
+            editor.index("const webProxySelected="),
+            editor.index("webproxy_enabled:webProxySelected"),
+        )
+        self.assertIn("body:JSON.stringify(body)", editor)
+        self.assertNotIn("webResponse=await authF('/api/users/'", editor)
+
     def test_user_editor_uses_select_all_multi_inbound_picker_and_shared_operations(self):
         self.assertIn("Select All Inbounds", DASHBOARD_HTML)
         self.assertIn('name="el-inbounds"', DASHBOARD_HTML)
