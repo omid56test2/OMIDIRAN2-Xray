@@ -1,0 +1,214 @@
+"""Integration tests for the fixed Inbounds and multi-profile Users API."""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest.mock import AsyncMock, patch
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException
+from starlette.requests import Request
+
+import main
+from inbound_registry import BUILTIN_INBOUND_IDS, ensure_builtin_inbounds
+
+
+def make_request(payload: dict | None = None, method: str = "POST") -> Request:
+    body = json.dumps(payload or {}).encode("utf-8")
+    consumed = False
+
+    async def receive():
+        nonlocal consumed
+        if not consumed:
+            consumed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "https",
+        "path": "/api/test",
+        "raw_path": b"/api/test",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"staging.example.test"),
+            (b"content-type", b"application/json"),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("staging.example.test", 443),
+    }
+    return Request(scope, receive)
+
+
+class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.original_links = dict(main.LINKS)
+        self.original_inbounds = dict(main.INBOUNDS)
+        self.original_subs = dict(main.SUBS)
+        self.original_manager = main.XRAY_MANAGER
+
+        main.LINKS.clear()
+        main.INBOUNDS.clear()
+        main.SUBS.clear()
+        main.XRAY_MANAGER = None
+        ensure_builtin_inbounds(main.INBOUNDS, main.LINKS)
+
+        self.save_patch = patch("main.save_state", new=AsyncMock())
+        self.sync_patch = patch("main._sync_xray_link", new=AsyncMock())
+        self.activity_patch = patch("main.log_activity")
+        self.save_patch.start()
+        self.sync_patch.start()
+        self.activity_patch.start()
+
+    def tearDown(self):
+        self.save_patch.stop()
+        self.sync_patch.stop()
+        self.activity_patch.stop()
+
+        main.LINKS.clear()
+        main.LINKS.update(self.original_links)
+        main.INBOUNDS.clear()
+        main.INBOUNDS.update(self.original_inbounds)
+        main.SUBS.clear()
+        main.SUBS.update(self.original_subs)
+        main.XRAY_MANAGER = self.original_manager
+
+    async def test_one_logical_user_can_own_all_four_inbounds(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws", "builtin-shadowsocks-ws"],
+            "email": "Omid Multi",
+            "custom_uid": "telegram-12345-iran5090",
+            "limit_value": 5,
+            "limit_unit": "GB",
+            "expires_days": 30,
+            "ip_limit": 2,
+            "speed_limit_value": 12,
+            "speed_limit_unit": "MBIT",
+        }))
+
+        user_id = created["user_id"]
+        self.assertEqual(created["profile_count"], 2)
+        self.assertEqual(created["custom_uid"], "telegram-12345-iran5090")
+        self.assertEqual(len(created["profiles"]), 2)
+
+        initial_schemes = {
+            profile["protocol"]: urlsplit(profile["client_link"]).scheme
+            for profile in created["profiles"]
+        }
+        self.assertEqual(initial_schemes["vless-ws"], "vless")
+        self.assertEqual(initial_schemes["shadowsocks-ws"], "ss")
+
+        added = await main.add_user_inbounds(
+            user_id,
+            make_request({"inbound_ids": ["builtin-vmess-ws", "builtin-trojan-ws"]}),
+        )
+        self.assertEqual(len(added["profiles"]), 2)
+
+        users = await main.list_users(make_request(method="GET"))
+        self.assertEqual(users["count"], 1)
+        self.assertEqual(users["profiles_count"], 4)
+        self.assertEqual(len(users["users"]), 4)
+
+        grouped = users["users"]
+        self.assertEqual({profile["user_id"] for profile in grouped}, {user_id})
+        self.assertEqual({profile["custom_uid"] for profile in grouped}, {"telegram-12345-iran5090"})
+        self.assertEqual(
+            {profile["protocol"] for profile in grouped},
+            {"vless-ws", "vmess-ws", "trojan-ws", "shadowsocks-ws"},
+        )
+        expected_schemes = {
+            "vless-ws": "vless",
+            "vmess-ws": "vmess",
+            "trojan-ws": "trojan",
+            "shadowsocks-ws": "ss",
+        }
+        for profile in grouped:
+            self.assertEqual(urlsplit(profile["client_link"]).scheme, expected_schemes[profile["protocol"]])
+            self.assertEqual(profile["user_group_id"], user_id)
+
+        inbounds = await main.list_inbounds(make_request(method="GET"))
+        self.assertEqual(
+            {item["id"] for item in inbounds["inbounds"]},
+            set(BUILTIN_INBOUND_IDS),
+        )
+        for item in inbounds["inbounds"]:
+            self.assertEqual(item["users_count"], 1)
+            self.assertTrue(item["readonly"])
+
+    async def test_shared_user_settings_propagate_to_all_profiles(self):
+        created = await main.create_user(make_request({
+            "inbound_ids": list(BUILTIN_INBOUND_IDS),
+            "email": "Before edit",
+            "custom_uid": "before-tag",
+            "limit_value": 2,
+            "limit_unit": "GB",
+            "expires_days": 14,
+        }))
+        user_id = created["user_id"]
+        first_profile_id = created["profiles"][0]["uuid"]
+
+        await main.update_link(first_profile_id, make_request({
+            "label": "After edit",
+            "custom_uid": "telegram-77-iran5090",
+            "note": "shared note",
+            "limit_value": 7,
+            "limit_unit": "GB",
+            "expires_days": 45,
+            "ip_limit": 3,
+            "speed_limit_value": 9,
+            "speed_limit_unit": "MBIT",
+        }))
+
+        grouped = [
+            link for link in main.LINKS.values()
+            if str(link.get("user_group_id") or "") == user_id
+        ]
+        self.assertEqual(len(grouped), 4)
+        self.assertEqual({link["label"] for link in grouped}, {"After edit"})
+        self.assertEqual({link["custom_uid"] for link in grouped}, {"telegram-77-iran5090"})
+        self.assertEqual({link["note"] for link in grouped}, {"shared note"})
+        self.assertEqual({link["limit_bytes"] for link in grouped}, {7 * 1024 ** 3})
+        self.assertEqual({link["ip_limit"] for link in grouped}, {3})
+        self.assertEqual(len({link["expires_at"] for link in grouped}), 1)
+        self.assertEqual(len({link["speed_limit_bytes"] for link in grouped}), 1)
+        self.assertGreater(grouped[0]["speed_limit_bytes"], 0)
+
+    async def test_fixed_inbounds_cannot_be_created_edited_or_deleted(self):
+        with self.assertRaises(HTTPException) as create_error:
+            await main.create_inbound(make_request({
+                "remark": "Unauthorized extra",
+                "protocol": "vless-ws",
+                "port": 443,
+            }))
+        self.assertEqual(create_error.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as update_error:
+            await main.update_inbound(BUILTIN_INBOUND_IDS[0], make_request({"remark": "Changed"}))
+        self.assertEqual(update_error.exception.status_code, 403)
+
+        with self.assertRaises(HTTPException) as delete_error:
+            await main.delete_inbound(BUILTIN_INBOUND_IDS[0])
+        self.assertEqual(delete_error.exception.status_code, 403)
+
+    async def test_invalid_or_duplicate_inbound_selection_is_rejected(self):
+        with self.assertRaises(HTTPException) as invalid:
+            await main.create_user(make_request({"inbound_ids": ["not-a-built-in"]}))
+        self.assertEqual(invalid.exception.status_code, 400)
+
+        created = await main.create_user(make_request({
+            "inbound_ids": ["builtin-vless-ws"],
+            "email": "Single",
+        }))
+        with self.assertRaises(HTTPException) as duplicate:
+            await main.add_user_inbounds(
+                created["user_id"],
+                make_request({"inbound_ids": ["builtin-vless-ws"]}),
+            )
+        self.assertEqual(duplicate.exception.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()
