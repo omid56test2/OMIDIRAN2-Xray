@@ -1,0 +1,17 @@
+{
+  "inbounds": [
+    {
+      "tag": "omid-vmess-smoke",
+      "protocol": "vmess",
+      "settings": {
+        "clients": [
+          {
+            "id": "b831381d-6324-4d53-ad4f-8cda48b30812",
+            "email": "omid-smoke-vmess",
+            "level": 0
+          }
+        ]
+      }
+    }
+  ]
+}
