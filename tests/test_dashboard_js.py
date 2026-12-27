@@ -229,6 +229,10 @@ class DashboardJavaScriptTests(unittest.TestCase):
         ):
             self.assertIn(field, DASHBOARD_HTML)
         self.assertIn('let connectionRequestSequence=0', DASHBOARD_HTML)
+        self.assertIn('let expandedConnectionIps=new Set()', DASHBOARD_HTML)
+        self.assertIn('const grouped=new Map()', DASHBOARD_HTML)
+        self.assertIn('data-expand-conn-ip', DASHBOARD_HTML)
+        self.assertIn('conn-ip-group-sessions', DASHBOARD_HTML)
         self.assertIn('const requestId=++connectionRequestSequence', DASHBOARD_HTML)
         self.assertIn('Array.isArray(d.sessions)', DASHBOARD_HTML)
         self.assertIn('user_used_bytes', DASHBOARD_HTML)
