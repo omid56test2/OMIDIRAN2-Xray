@@ -943,7 +943,25 @@ async def webproxy_runtime_ready() -> bool:
             response = await http_client.get(
                 f"http://127.0.0.1:{stats_port}/stats", timeout=2.0
             )
-            return response.status_code == 200
+            if response.status_code != 200:
+                return False
+
+            # MTProxy's HTTP stats listener can be healthy while its actual
+            # client-facing TCP listener is absent. Check the exact loopback
+            # backend that Native Relay will dial before advertising readiness.
+            backend_port = int(os.environ.get("WEBPROXY_BACKEND_PORT", "2398") or 2398)
+            if not 1 <= backend_port <= 65535:
+                return False
+            _reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", backend_port),
+                timeout=2.0,
+            )
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            return True
         except Exception:
             return False
     if http_client is None:
