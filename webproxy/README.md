@@ -14,10 +14,10 @@ Telegram client
 Hosting HTTPS ingress
           |
           v
-Container gateway (PORT, commonly 8080) — Nginx
+Container gateway (PORT, default 8000) — Nginx
           |
           v
-telegramdesktop/tproxy-server (127.0.0.1:18080)
+telegramdesktop/tproxy-server (127.0.0.1:8080)
        /                         \
       /                           \
 ordinary panel requests           authenticated WEB proxy streams
@@ -62,25 +62,42 @@ paths through the relay; the relay then forwards normal dashboard paths to the
 private panel app. This ensures the bridge and ordinary panel requests share the
 same public origin and routing stack.
 
-## Current implementation boundary
+## Panel integration
 
-Phase 1 builds and starts the official relay and stock MTProxy backend. On a
-fresh data directory it creates a private bootstrap profile so that the relay
-can validate its configuration and become ready. That bootstrap profile is not
-a user's share link.
+The fifth system-managed Inbound is `Telegram Web Proxy`. It is deliberately
+kept outside the Xray `BUILTIN_INBOUND_IDS` registry: the four existing Xray
+profiles remain unchanged. The Inbounds page shows the relay protocol,
+TLS + WebSocket transport, configured domain, public 443 port, private relay
+port 8080, root Bridge URL, readiness, and assigned users. The system service
+cannot be deleted; it can be enabled or disabled once the relay is configured.
 
-User assignment, the fifth Inbounds card, per-user secret provisioning, and the
-separate action on each Users card are the next integration phase. The regular
-VLESS/VMess/Trojan/Shadowsocks subscription generator is not changed by this
-relay foundation.
+In Add User and Edit User, Telegram Web Proxy is an optional additional service
+beside at least one of the four Xray profiles. Each assignment receives its own
+random 128-bit hexadecimal secret, persisted separately from the Xray user
+profiles. The Users card shows a Telegram Web Proxy action only when assigned.
+That action calls the authenticated per-user endpoint and displays the
+individual `https://t.me/webproxy?...` link. The secret is not included in the
+ordinary Users listing, regular configuration links, or any subscription body.
+Removing the assignment or deleting the User removes that secret from the
+profile file; changes signal the container supervisor to restart only the relay
+and MTProxy children, leaving the panel and Xray process running.
+
+The shared state and `profiles.json` live under the persistent `DATA_DIR`.
+The profile file and signing key directory are created with restrictive
+permissions. Configure `WEBPROXY_ENABLED=1` and
+`WEBPROXY_PUBLIC_HOSTNAME=<your-public-panel-hostname>` in the deployment
+environment before enabling the Inbound. Keep the platform's HTTPS ingress on
+the single public `PORT` (default 8000), enable WebSocket upgrades, and do not
+expose any loopback service ports.
 
 The relay can load multiple unique profile secrets. The stock MTProxy backend
-accepts repeated `-S` arguments, so those profiles can share one private
-backend listener. A shared backend does not identify which secret carried a
-particular byte count, however. Per-user quota enforcement and traffic
-accounting must be added at the relay's profile/session layer (or by isolating
-backend listeners) before this feature is advertised as quota-accounted. This
-phase does not claim that accounting.
+accepts repeated `-S` arguments, so those profiles currently share one private
+backend listener. That listener cannot attribute backend bytes to a particular
+secret. The panel checks User activity and expiry when building the relay
+profile set, but per-user quota enforcement and traffic accounting are **not**
+implemented yet. Do not treat the existing Xray quota counters as proof of
+Telegram WEB proxy usage, and do not advertise this service as quota-accounted
+until the relay/backend is isolated or usage is attributed in the relay.
 
 ## Operational requirements
 
