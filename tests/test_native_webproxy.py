@@ -402,6 +402,36 @@ class NativeRelayAssignmentIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rejected_payload, 0)
             self.assertEqual(profile["used_bytes"], 100)
 
+    async def test_proxy_traffic_uses_the_same_quota_as_every_user_profile(self):
+        profile_a = main.LINKS["native-profile-1"]
+        profile_a["limit_bytes"] = 100
+        profile_a["used_bytes"] = 15
+        profile_b = {
+            **profile_a,
+            "inbound_id": "another-inbound",
+            "used_bytes": 75,
+        }
+        main.LINKS["native-profile-2"] = profile_b
+
+        with patch.dict(os.environ, {
+            "WEBPROXY_NATIVE_RELAY": "1",
+            "WEBPROXY_ENABLED": "1",
+            "WEBPROXY_PUBLIC_HOSTNAME": "proxy.example.test",
+        }, clear=False), patch.object(main, "request_save"):
+            accepted = await main._native_twp_account(
+                self.user_id, 20, 0, "shared-quota-session"
+            )
+
+        # 15 MB on profile A + 75 MB on profile B leaves only 10 MB.
+        # Web Proxy traffic is charged to the existing User profile counter;
+        # it must not create or consume a separate Web Proxy quota.
+        self.assertEqual(accepted, 10)
+        self.assertEqual(profile_a["used_bytes"], 25)
+        self.assertEqual(profile_b["used_bytes"], 75)
+        self.assertEqual(main.logical_user_used_bytes(profile_a), 100)
+        self.assertNotIn("webproxy_used_bytes", profile_a)
+        self.assertFalse(main.is_link_allowed(profile_a))
+
     async def test_native_usage_is_attributed_once_to_the_logical_account(self):
         profile_a = main.LINKS["native-profile-1"]
         main.LINKS["native-profile-2"] = {
