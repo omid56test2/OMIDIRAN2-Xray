@@ -17,12 +17,12 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIsNotNone(node, "Node.js is required for dashboard JavaScript checks.")
 
         scripts = []
-        pattern = re.compile(r"<script\\b([^>]*)>(.*?)</script\\s*>", re.IGNORECASE | re.DOTALL)
+        pattern = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
         for match in pattern.finditer(DASHBOARD_HTML):
             attrs, body = match.group(1), match.group(2)
-            if re.search(r"\\bsrc\\s*=", attrs, re.IGNORECASE):
+            if re.search(r"\bsrc\s*=", attrs, re.IGNORECASE):
                 continue
-            type_match = re.search(r"""\\btype\\s*=\\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
+            type_match = re.search(r"""\btype\s*=\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
             if type_match and type_match.group(1).lower() not in {
                 "text/javascript", "application/javascript", "module"
             }:
@@ -49,8 +49,8 @@ class DashboardJavaScriptTests(unittest.TestCase):
                     self.assertEqual(
                         result.returncode,
                         0,
-                        f"Inline script block {index} failed Node syntax check:\\n"
-                        f"{result.stdout}\\n{result.stderr}",
+                        f"Inline script block {index} failed Node syntax check:\n"
+                        f"{result.stdout}\n{result.stderr}",
                     )
                 finally:
                     js_path.unlink(missing_ok=True)
