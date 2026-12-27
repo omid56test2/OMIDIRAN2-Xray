@@ -25,7 +25,7 @@ class DashboardJavaScriptTests(unittest.TestCase):
         self.assertIn("function saveEditLink", DASHBOARD_HTML)
         self.assertIn("user-card-inbounds", DASHBOARD_HTML)
         self.assertNotIn("async function addInboundToUser", DASHBOARD_HTML)
-        self.assertNotIn("user-profile-list", DASHBOARD_HTML)
+        self.assertNotIn("const profileMarkup=userProfiles.map", DASHBOARD_HTML)
         self.assertIn("'shadowsocks-ws':['Shadowsocks · WS'", DASHBOARD_HTML)
         self.assertNotIn('id="nl-inbound"', DASHBOARD_HTML)
         self.assertNotIn('onclick="createInbound()"', DASHBOARD_HTML)
