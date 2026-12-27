@@ -46,6 +46,7 @@ def detect_public_hostname() -> str:
     # Explicit override first; otherwise use values injected by the host.
     candidates = (
         os.environ.get("WEBPROXY_PUBLIC_HOSTNAME"),
+        os.environ.get("ALTARE_PUBLIC_DOMAIN"),
         os.environ.get("ALTARE_URL"),
         os.environ.get("RAILWAY_PUBLIC_DOMAIN"),
         os.environ.get("RAILWAY_STATIC_URL"),
@@ -54,9 +55,17 @@ def detect_public_hostname() -> str:
     )
     for candidate in candidates:
         hostname = normalize_hostname(candidate)
-        if hostname:
-            return hostname
-    return ""
+        if not hostname:
+            continue
+        # ALTARE_URL may point at an internal regional node (for example
+        # nl-ams05.altare.global:28943), not the app's public gateway domain.
+        # Altare's public app domains use the dedicated *.go.altare.global zone.
+        if candidate == os.environ.get("ALTARE_URL") and not hostname.endswith(".go.altare.global"):
+            continue
+        return hostname
+
+    # Stable public hostname assigned to this OMIDIRAN deployment on Altare.
+    return "omid-iran.go.altare.global"
 
 
 if __name__ == "__main__":
