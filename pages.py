@@ -81,11 +81,12 @@ Object.assign(OMID_EN_TO_FA,{
   "Credentials and subscription details":"اطلاعات دسترسی و اشتراک",
   "Username / Email":"نام کاربری / ایمیل",
   "Optional · generated automatically if empty":"اختیاری · در صورت خالی بودن خودکار ساخته می‌شود",
-  "Client UUID":"UUID کلاینت",
-  "32 hex characters or standard UUID":"۳۲ نویسه هگز یا UUID استاندارد",
-  "Leave empty for automatic generation. VLESS / VMess use it as the client ID; Trojan / Shadowsocks use it as the password. It is shared across this User’s selected Inbounds.":"برای تولید خودکار خالی بگذارید. VLESS و VMess از آن به‌عنوان شناسهٔ کلاینت و Trojan و Shadowsocks به‌عنوان رمز استفاده می‌کنند. این مقدار بین اینباندهای انتخاب‌شدهٔ کاربر مشترک است.",
-  "Xray Stats Tag":"برچسب آمار Xray",
-  "Statistics label only; it does not change the Client UUID or connection credential.":"این مقدار فقط شناسهٔ آمار است و UUID یا اطلاعات اتصال را تغییر نمی‌دهد.",
+  "Client ID":"شناسه کلاینت",
+  "Use any Xray custom ID (1–30 UTF-8 bytes) or a standard UUID. Leave empty to generate one automatically.":"هر شناسه دلخواه Xray با طول ۱ تا ۳۰ بایت یا UUID استاندارد وارد کنید. برای تولید خودکار، خالی بگذارید.",
+  "1–30 UTF-8 bytes or a standard UUID. Leave empty to generate a new ID.":"۱ تا ۳۰ بایت UTF-8 یا UUID استاندارد. برای ساخت شناسه جدید، خالی بگذارید.",
+  "Custom Client ID must contain between 1 and 30 UTF-8 bytes, or be a valid UUID.":"شناسه سفارشی باید بین ۱ تا ۳۰ بایت UTF-8 باشد یا یک UUID معتبر باشد.",
+  "Client ID cannot contain control characters.":"شناسه کلاینت نمی‌تواند شامل نویسه‌های کنترلی باشد.",
+  "This Client ID is already used by another User in one of the selected Inbounds.":"این شناسه کلاینت در یکی از اینباندهای انتخاب‌شده توسط کاربر دیگری استفاده شده است.",
   "Optional internal note":"یادداشت داخلی اختیاری",
   "Subscription Token":"توکن اشتراک",
   "Optional · e.g. OMIDIRAN":"اختیاری · مثلاً OMIDIRAN",
@@ -98,7 +99,6 @@ Object.assign(OMID_EN_TO_FA,{
   "2 devices":"۲ دستگاه",
   "5 devices":"۵ دستگاه",
   "Leave Client UUID blank for secure automatic generation. Protocol credentials are created consistently for all selected Inbounds.":"برای تولید امن خودکار UUID، این فیلد را خالی بگذارید. اطلاعات اتصال تمام اینباندهای انتخاب‌شده هماهنگ ساخته می‌شود.",
-  "Client UUID must contain 32 hexadecimal characters (hyphens are optional).":"UUID کلاینت باید شامل ۳۲ نویسه هگزادسیمال باشد (خط تیره اختیاری است).",
   "This Client UUID is already used in the selected Inbound.":"این UUID کلاینت قبلاً در اینباند انتخاب‌شده استفاده شده است.",
   "This Client UUID is already used by another User in one of the selected Inbounds.":"این UUID کلاینت در یکی از اینباندهای انتخاب‌شده توسط کاربر دیگری استفاده شده است.",
   "Select All Inbounds":"انتخاب همه اینباندها",
@@ -479,7 +479,7 @@ __DASHBOARD_CSS__
     <div class="modal-title"><i class="ti ti-edit"></i> Edit User</div>
     <input type="hidden" id="el-uuid">
     <div class="fg" style="margin-bottom:13px"><label>Title</label><input class="fi" id="el-label" style="width:100%"></div>
-    <div class="fg" style="margin-bottom:13px"><label>Xray Stats Tag (optional)</label><input class="fi" id="el-custom-uid" maxlength="64" placeholder="Statistics identity only · e.g. telegram-12345" style="width:100%"><small class="cp-field-note">Does not change the Client UUID or connection credential.</small></div>
+    <div class="fg" style="margin-bottom:13px"><label>Client ID (Xray custom ID)</label><input class="fi cp-mono-input" id="el-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. Telegram-ID-IRAN5090" style="width:100%"><small class="cp-field-note">1–30 UTF-8 bytes or a standard UUID. Leave empty to generate a new ID.</small></div>
     <div class="fg" style="margin-bottom:13px"><label>Sub Token (optional)</label><input class="fi" id="el-token" placeholder="e.g. OMIDIRAN" maxlength="32" pattern="[A-Za-z0-9_-]{3,32}" style="width:100%"></div>
     <div class="fg user-editor-inbounds" style="margin-bottom:15px">
       <label>Assigned Inbounds</label>
@@ -728,16 +728,11 @@ __DASHBOARD_CSS__
               <input class="cp-input-full" id="nl-label" placeholder="Optional · generated automatically if empty" autocomplete="off">
             </div>
             <div class="cp-field">
-              <label for="nl-client-uuid"><i class="ti ti-fingerprint"></i> Client UUID <span class="cp-optional">OPTIONAL</span></label>
-              <input class="cp-input-full cp-mono-input" id="nl-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="36" placeholder="32 hex characters or standard UUID">
-              <small>Leave empty for automatic generation. VLESS / VMess use it as the client ID; Trojan / Shadowsocks use it as the password. It is shared across this User’s selected Inbounds.</small>
+              <label for="nl-client-uuid"><i class="ti ti-fingerprint"></i> Client ID <span class="cp-optional">OPTIONAL</span></label>
+              <input class="cp-input-full cp-mono-input" id="nl-client-uuid" dir="ltr" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="e.g. Telegram-ID-IRAN5090">
+              <small>Use any Xray custom ID (1–30 UTF-8 bytes) or a standard UUID. Leave empty to generate one automatically.</small>
             </div>
-            <div class="cp-field">
-              <label for="nl-custom-uid"><i class="ti ti-chart-donut"></i> Xray Stats Tag <span class="cp-optional">OPTIONAL</span></label>
-              <input class="cp-input-full cp-mono-input" id="nl-custom-uid" dir="ltr" placeholder="e.g. telegram-12345-iran5090" maxlength="64">
-              <small>Statistics label only; it does not change the Client UUID or connection credential.</small>
-            </div>
-            <div class="cp-field">
+            <div class="cp-field cp-field-full">
               <label for="nl-note"><i class="ti ti-notes"></i> Note</label>
               <input class="cp-input-full" id="nl-note" placeholder="Optional internal note">
             </div>
@@ -1882,7 +1877,6 @@ async function loadLinks(){
 }
 async function createLink(){
   const label=document.getElementById('nl-label').value.trim();
-  const custom_uid=document.getElementById('nl-custom-uid').value.trim();
   const client_uuid=document.getElementById('nl-client-uuid').value.trim();
   const inbound_ids=Array.from(document.querySelectorAll('input[name="nl-inbounds"]:checked')).map(input=>input.value);
   if(!inbound_ids.length){toast('Select at least one Inbound','err');return;}
@@ -1896,12 +1890,12 @@ async function createLink(){
   const sub_token=document.getElementById('nl-token').value.trim();
   try{
     const r=await authF('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      inbound_ids,email:label,custom_uid,client_uuid,limit_value:val||0,limit_unit:unit,
+      inbound_ids,email:label,client_uuid,limit_value:val||0,limit_unit:unit,
       expires_days:exp||0,note,ip_limit,speed_limit_value,speed_limit_unit,sub_token
     })});
     const d=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(d.detail||'User creation failed');
-    ['nl-label','nl-client-uuid','nl-custom-uid','nl-note','nl-token'].forEach(id=>{
+    ['nl-label','nl-client-uuid','nl-note','nl-token'].forEach(id=>{
       const field=document.getElementById(id);if(field)field.value='';
     });
     document.getElementById('nl-val').value='1';
@@ -2015,7 +2009,7 @@ function openEditUser(userId){
   if(!l)return;
   document.getElementById('el-uuid').value=userId;
   document.getElementById('el-label').value=l.label||l.email||'';
-  document.getElementById('el-custom-uid').value=l.custom_uid||'';
+  document.getElementById('el-client-uuid').value=l.client_uuid||'';
   document.getElementById('el-note').value=l.note||'';
   document.getElementById('el-token').value=l.sub_token||'';
   if(!l.limit_bytes){document.getElementById('el-val').value='';document.getElementById('el-unit').value='GB';}
@@ -2032,7 +2026,7 @@ function openEditUser(userId){
 async function saveEditLink(){
   const userId=document.getElementById('el-uuid').value;
   const label=document.getElementById('el-label').value.trim();
-  const custom_uid=document.getElementById('el-custom-uid').value.trim();
+  const client_uuid=document.getElementById('el-client-uuid').value.trim();
   const note=document.getElementById('el-note').value.trim();
   const val=document.getElementById('el-val').value;
   const unit=document.getElementById('el-unit').value;
@@ -2041,7 +2035,7 @@ async function saveEditLink(){
   const speed_limit_value=Number(document.getElementById('el-speed').value)||0;
   const speed_limit_unit=document.getElementById('el-speed-unit').value;
   const sub_token=document.getElementById('el-token').value.trim();
-  const body={label,custom_uid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
+  const body={label,client_uuid,note,limit_value:val||0,limit_unit:unit,ip_limit,speed_limit_value,speed_limit_unit,sub_token};
   if(Number.isFinite(expInput)&&expInput>=0)body.expires_days=expInput;
   const profiles=allLinksList.filter(profile=>(profile.user_id||profile.user_group_id||profile.uuid)===userId);
   const currentIds=new Set(profiles.map(profile=>profile.inbound_id).filter(Boolean));
