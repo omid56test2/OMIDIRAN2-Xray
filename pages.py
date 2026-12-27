@@ -119,6 +119,50 @@ Object.assign(OMID_EN_TO_FA,{
   "Could not add selected Inbounds":"افزودن اینباندهای انتخاب‌شده انجام نشد",
   "Could not remove an Inbound":"حذف اینباند انجام نشد"
 });
+Object.assign(OMID_EN_TO_FA, {
+  'Current Account':'حساب فعلی',
+  'Verify the credentials you use to sign in now.':'اطلاعات ورود فعلی خود را وارد کنید.',
+  'Current username':'نام کاربری فعلی',
+  'Current password':'رمز عبور فعلی',
+  'New Account Credentials':'اطلاعات حساب جدید',
+  'Set the username and password you will use next time.':'نام کاربری و رمز عبوری را تنظیم کنید که از این پس استفاده می‌کنید.',
+  'New username':'نام کاربری جدید',
+  'New password':'رمز عبور جدید',
+  'Confirm new password':'تکرار رمز عبور جدید',
+  'Enter current username':'نام کاربری فعلی را وارد کنید',
+  'Enter current password':'رمز عبور فعلی را وارد کنید',
+  'Enter new username':'نام کاربری جدید را وارد کنید',
+  'Re-enter the new password':'رمز جدید را دوباره وارد کنید',
+  'At least 8 characters':'حداقل ۸ نویسه',
+  'Contains a number':'شامل عدد',
+  'Contains a letter':'شامل حرف',
+  'Save Changes':'ذخیره تغییرات',
+  'Admin credentials updated ✓':'اطلاعات حساب مدیر به‌روزرسانی شد ✓',
+  'Active Sessions':'نشست‌های فعال',
+  'Connected Users':'کاربران متصل',
+  'Live Session Traffic':'ترافیک نشست‌های فعال',
+  'Average Duration':'میانگین مدت اتصال',
+  'Unique IPs':'IPهای یکتا',
+  'Live Session Monitor':'مانیتور نشست‌های زنده',
+  'Account usage is cumulative. Session traffic resets when a client reconnects.':'مصرف حساب تجمعی است؛ ترافیک نشست با اتصال مجدد از نو محاسبه می‌شود.',
+  'Search user, IP or inbound…':'جستجوی کاربر، IP یا Inbound…',
+  'All protocols':'همه پروتکل‌ها',
+  'Newest first':'جدیدترین ابتدا',
+  'Longest connected':'بیشترین مدت اتصال',
+  'Highest account usage':'بیشترین مصرف حساب',
+  'Most session traffic':'بیشترین ترافیک نشست',
+  'Account traffic used':'مصرف حساب',
+  'This session':'این نشست',
+  'Connected for':'مدت اتصال',
+  'Quota usage':'مصرف سهمیه',
+  'Unlimited quota':'سهمیه نامحدود',
+  'Session traffic may reset on reconnect':'ترافیک نشست با اتصال مجدد از نو شروع می‌شود',
+  'No matching sessions':'نشستی مطابق جستجو نیست',
+  'Try a different search term or protocol filter.':'عبارت جستجو یا فیلتر پروتکل را تغییر دهید.',
+  'Connection data unavailable':'اطلاعات اتصال در دسترس نیست',
+  'Copy IP':'کپی IP',
+  'IP copied':'IP کپی شد'
+});
 const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)
   .sort((a,b)=>b[0].length-a[0].length);
 const OMID_TEXT_SOURCE = new WeakMap();
@@ -1226,50 +1270,6 @@ Object.assign(OMID_EN_TO_FA, {
   'OMID-IRAN PANEL · Login':'OMID-IRAN PANEL · ورود'
 });
 
-Object.assign(OMID_EN_TO_FA, {
-  'Current Account':'حساب فعلی',
-  'Verify the credentials you use to sign in now.':'اطلاعات ورود فعلی خود را وارد کنید.',
-  'Current username':'نام کاربری فعلی',
-  'Current password':'رمز عبور فعلی',
-  'New Account Credentials':'اطلاعات حساب جدید',
-  'Set the username and password you will use next time.':'نام کاربری و رمز عبوری را تنظیم کنید که از این پس استفاده می‌کنید.',
-  'New username':'نام کاربری جدید',
-  'New password':'رمز عبور جدید',
-  'Confirm new password':'تکرار رمز عبور جدید',
-  'Enter current username':'نام کاربری فعلی را وارد کنید',
-  'Enter current password':'رمز عبور فعلی را وارد کنید',
-  'Enter new username':'نام کاربری جدید را وارد کنید',
-  'Re-enter the new password':'رمز جدید را دوباره وارد کنید',
-  'At least 8 characters':'حداقل ۸ نویسه',
-  'Contains a number':'شامل عدد',
-  'Contains a letter':'شامل حرف',
-  'Save Changes':'ذخیره تغییرات',
-  'Admin credentials updated ✓':'اطلاعات حساب مدیر به‌روزرسانی شد ✓',
-  'Active Sessions':'نشست‌های فعال',
-  'Connected Users':'کاربران متصل',
-  'Live Session Traffic':'ترافیک نشست‌های فعال',
-  'Average Duration':'میانگین مدت اتصال',
-  'Unique IPs':'IPهای یکتا',
-  'Live Session Monitor':'مانیتور نشست‌های زنده',
-  'Account usage is cumulative. Session traffic resets when a client reconnects.':'مصرف حساب تجمعی است؛ ترافیک نشست با اتصال مجدد از نو محاسبه می‌شود.',
-  'Search user, IP or inbound…':'جستجوی کاربر، IP یا Inbound…',
-  'All protocols':'همه پروتکل‌ها',
-  'Newest first':'جدیدترین ابتدا',
-  'Longest connected':'بیشترین مدت اتصال',
-  'Highest account usage':'بیشترین مصرف حساب',
-  'Most session traffic':'بیشترین ترافیک نشست',
-  'Account traffic used':'مصرف حساب',
-  'This session':'این نشست',
-  'Connected for':'مدت اتصال',
-  'Quota usage':'مصرف سهمیه',
-  'Unlimited quota':'سهمیه نامحدود',
-  'Session traffic may reset on reconnect':'ترافیک نشست با اتصال مجدد از نو شروع می‌شود',
-  'No matching sessions':'نشستی مطابق جستجو نیست',
-  'Try a different search term or protocol filter.':'عبارت جستجو یا فیلتر پروتکل را تغییر دهید.',
-  'Connection data unavailable':'اطلاعات اتصال در دسترس نیست',
-  'Copy IP':'کپی IP',
-  'IP copied':'IP کپی شد'
-});
 const OMID_EXACT_FA={"Groups": "گروه‌ها", "Subscription Links": "لینک‌های اشتراک", "Logs": "لاگ‌ها", "Activity": "فعالیت", "Errors": "خطاها", "Overview": "نمای کلی", "Traffic Details": "جزئیات ترافیک", "Account & Security": "حساب و امنیت", "Server": "سرور", "Appearance": "ظاهر", "Diagnostics": "عیب‌یابی", "Visual Effects": "جلوه‌های بصری", "Full": "کامل", "Lite": "سبک", "Off": "خاموش", "All effects": "همه افکت‌ها", "No particles or motion": "بدون ذرات و حرکت", "Plain and fastest": "ساده و سریع‌ترین", "Server Resources": "منابع سرور", "CPU": "پردازنده", "RAM": "رم", "Disk": "دیسک", "Network": "شبکه", "YouTube Channel": "کانال یوتیوب", "Down": "دانلود", "Up": "آپلود", "Telegram": "تلگرام", "Controls the animated background, particles, glitch effects and the boot screen. Choose Lite or Off on slow phones. Saved on this device only.": "پس‌زمینه‌ی متحرک، ذرات، افکت گلیچ و صفحه‌ی بوت رو کنترل می‌کنه. روی گوشی‌های ضعیف «سبک» یا «خاموش» رو انتخاب کن. فقط روی همین دستگاه ذخیره می‌شه.", "Panel activity history and error log": "تاریخچه‌ی فعالیت پنل و لاگ خطاها", "Groups with their own public pages, and the subscription links for v2ray apps": "گروه‌هایی با صفحه‌ی عمومی جدا، و لینک‌های اشتراک برای برنامه‌های v2ray"};
 const OMID_EN_RULES = Object.entries(OMID_EN_TO_FA)
   .sort((a,b)=>b[0].length-a[0].length);
@@ -2319,7 +2319,7 @@ function renderConns(){
     if(sort==='longest')return connectionDurationSeconds(b.connected_at)-connectionDurationSeconds(a.connected_at);
     if(sort==='account-usage')return (Number(b.user_usage_percent)||0)-(Number(a.user_usage_percent)||0);
     if(sort==='session-traffic')return (Number(b.bytes)||0)-(Number(a.bytes)||0);
-    return String(b.connected_at||'').localeCompare(String(a.connected_at||''));
+    return (Date.parse(b.connected_at||'')||0)-(Date.parse(a.connected_at||'')||0);
   });
 
   const count=document.getElementById('conns-visible-count');
