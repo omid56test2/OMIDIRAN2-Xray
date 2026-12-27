@@ -79,7 +79,7 @@ class WebProxyContainerTests(unittest.TestCase):
         self.assertIn('trap handle_reload USR1', self.script)
         self.assertIn('RELOAD_REQUEST_FILE="$WEBPROXY_DIR/reload.request"', self.script)
         self.assertIn('RELOAD_STATUS_FILE="$WEBPROXY_DIR/reload.status"', self.script)
-        self.assertIn('printf \\'%s %s\\\\n\\' "$request_id" "$result"', self.script)
+        self.assertIn("publish_reload_status()", self.script)
         self.assertIn('reload_webproxy_services "$request_id"', self.script)
         self.assertIn('stop_child "$RELAY_PID"', self.script)
         self.assertIn('stop_child "$MTPROXY_PID"', self.script)
