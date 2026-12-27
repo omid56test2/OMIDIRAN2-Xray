@@ -7,6 +7,7 @@ on:
     paths:
       - Dockerfile
       - scripts/run-container.sh
+      - scripts/detect-public-host.py
       - webproxy/**
       - tests/**
       - main.py
@@ -19,6 +20,7 @@ on:
     paths:
       - Dockerfile
       - scripts/run-container.sh
+      - scripts/detect-public-host.py
       - webproxy/**
       - tests/**
       - main.py
@@ -29,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: webproxy-relay-${{ github.ref }}
@@ -93,3 +96,37 @@ jobs:
             echo "Panel did not report healthy Xray through the default entrypoint."
             exit 1
           fi
+
+      - name: Publish tested image to GitHub Container Registry
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/local-preview/user-manager'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/omid56test2/omidiran2-xray"
+          IMMUTABLE_TAG="sha-${GITHUB_SHA}"
+
+          if [[ -z "${GHCR_TOKEN:-}" || -z "${GHCR_USERNAME:-}" ]]; then
+            echo "::error::GitHub Actions did not provide registry credentials."
+            exit 1
+          fi
+
+          echo "${GHCR_TOKEN}" | docker login ghcr.io --username "${GHCR_USERNAME}" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
+          docker tag omidiran2-xray:webproxy-ci "${IMAGE}:${IMMUTABLE_TAG}"
+          docker tag omidiran2-xray:webproxy-ci "${IMAGE}:local-preview"
+
+          docker push "${IMAGE}:${IMMUTABLE_TAG}"
+          docker push "${IMAGE}:local-preview"
+
+          {
+            echo "### Published container image"
+            echo
+            echo "- Immutable: `${IMAGE}:${IMMUTABLE_TAG}`"
+            echo "- Preview: `${IMAGE}:local-preview`"
+            echo
+            echo "Both tags point to the Docker image that passed the tests and smoke test above."
+          } >> "${GITHUB_STEP_SUMMARY}"
