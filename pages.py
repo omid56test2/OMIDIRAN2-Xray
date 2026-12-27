@@ -35,7 +35,10 @@ Object.assign(OMID_EN_TO_FA, {
   'Select an inbound':'انتخاب اینباند',
   'No inbounds yet':'هنوز اینباندی وجود ندارد',
   'No users yet':'هنوز کاربری وجود ندارد',
-  'Shared relay':'مسیر رله مشترک'
+  'Shared relay':'مسیر رله مشترک',
+  'Xray Core · private WS':'Xray Core · وب‌سوکت خصوصی',
+  'Existing XHTTP adapter':'آداپتور فعلی XHTTP',
+  'WebSocket profiles create private Xray Core listeners. XHTTP remains on the existing adapter. HTTPUpgrade and Telegram WEB need a separate ingress/relay implementation and are not enabled.':'پروفایل‌های وب‌سوکت Listener خصوصی Xray Core می‌سازند. XHTTP روی آداپتور فعلی باقی می‌ماند. HTTPUpgrade و Telegram WEB به پیاده‌سازی جداگانه‌ی ورودی و رله نیاز دارند و فعلاً فعال نیستند.'
 
 });
 
@@ -684,7 +687,7 @@ __DASHBOARD_CSS__
         </div>
       </div>
       <div class="cp-footer">
-        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> These profiles use the current shared relay routes. HTTPUpgrade and Telegram WEB will appear after their runtime adapters pass end-to-end tests.</div>
+        <div class="cp-footer-note"><i class="ti ti-info-circle"></i> WebSocket profiles create private Xray Core listeners. XHTTP remains on the existing adapter. HTTPUpgrade and Telegram WEB need a separate ingress/relay implementation and are not enabled.</div>
         <button class="cp-submit-btn" onclick="createInbound()"><i class="ti ti-plus"></i> Add Inbound</button>
       </div>
     </div>
@@ -1809,7 +1812,7 @@ async function loadInbounds(){
         <div class="cfg-sub-meta" style="margin-top:10px">
           <span class="cfg-sub-tag"><i class="ti ti-route"></i> Port ${Number(inb.port)||443}</span>
           <span class="cfg-sub-tag"><i class="ti ti-lock"></i> ${esc(inb.security||'TLS')}</span>
-          <span class="cfg-sub-tag"><i class="ti ti-server"></i> Shared relay</span>
+          <span class="cfg-sub-tag"><i class="ti ti-server"></i> ${inb.runtime_mode==='xray-core'?'Xray Core · private WS':'Existing XHTTP adapter'}</span>
         </div>
       </div>`;
     }).join('');
