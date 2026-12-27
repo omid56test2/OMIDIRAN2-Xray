@@ -190,13 +190,16 @@ async def lifespan(app: FastAPI):
     # Persistence must be available before the panel starts serving traffic.
     await verify_persistence()
     await load_state()
+    # Ensure a real default user + legacy VLESS WS profile exists before Xray
+    # snapshots the registry. This preserves first-run panel behavior.
+    await ensure_default_link()
 
     # Start Xray only in deployments that explicitly enable the migration.
     # The manager binds both its WS ingress and management API to loopback.
     if os.environ.get("XRAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}:
         from xray_manager import XrayManager
         XRAY_MANAGER = XrayManager()
-        await XRAY_MANAGER.start(LINKS)
+        await XRAY_MANAGER.start(LINKS, INBOUNDS)
 
     await _tg_start_bot()
     autosave_task = asyncio.create_task(_autosave_loop(), name="omid-state-autosave")
@@ -2338,15 +2341,23 @@ def _register_ws_route():
     from relay_vmess import websocket_tunnel_vmess
     from relay_trojan import handle_trojan_ws
 
-    # Existing VLESS/VMess routes remain unchanged.
     app.add_api_websocket_route("/ws/{uuid}", websocket_tunnel)
-    app.add_api_websocket_route("/vmess/{uuid}", websocket_tunnel_vmess)
 
-    # Trojan uses the callback-based handler instead of the wrapper that imports
-    # main.py from inside relay_trojan.py. This avoids a circular-import edge
-    # case where the WebSocket endpoint can return before websocket.accept(),
-    # which FastAPI/Starlette reports as a 403 handshake rejection.
+    async def vmess_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "vmess")
+            return
+        await websocket_tunnel_vmess(websocket, uuid)
+
     async def trojan_websocket(websocket: WebSocket, uuid: str):
+        manager = XRAY_MANAGER
+        if manager is not None and manager.running:
+            from relay_xray import websocket_tunnel_xray
+            await websocket_tunnel_xray(websocket, uuid, "trojan")
+            return
+        # Backward-compatible fallback for local development without Xray Core.
         await handle_trojan_ws(
             websocket,
             uuid,
@@ -2355,6 +2366,7 @@ def _register_ws_route():
             LINKS_LOCK,
         )
 
+    app.add_api_websocket_route("/vmess/{uuid}", vmess_websocket)
     app.add_api_websocket_route("/trojan/{uuid}", trojan_websocket)
 
 _register_ws_route()
