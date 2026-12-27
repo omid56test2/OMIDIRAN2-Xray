@@ -152,11 +152,11 @@ def main() -> None:
             10003,
             "/trojan-smoke",
             {
-                "servers": [{
-                    "address": "127.0.0.1",
-                    "port": 10003,
-                    "password": "omid-smoke-trojan-secret",
-                }]
+                # Xray 26.12.22 uses flat Trojan outbound settings.
+                "address": "127.0.0.1",
+                "port": 10003,
+                "password": "omid-smoke-trojan-secret",
+                "email": "omid-smoke-trojan",
             },
             11081,
         )
