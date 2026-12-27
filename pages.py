@@ -1055,6 +1055,7 @@ __DASHBOARD_CSS__
       <option value="trojan">Trojan</option>
       <option value="shadowsocks">Shadowsocks</option>
       <option value="xhttp">XHTTP</option>
+      <option value="telegram-webproxy">Telegram Web Proxy</option>
     </select>
     <select class="conn-filter-select conn-sort-select" id="conns-sort" onchange="renderConns()" aria-label="Sort connections">
       <option value="recent">Newest first</option>
@@ -1635,7 +1636,8 @@ function protoBadge(p){
     'trojan-ws':['Trojan · WS','pc-trojan'],
     'trojan-xhttp-packet-up':['Trojan · XHTTP · packet-up','pc-xhttp'],
     'trojan-xhttp-stream-up':['Trojan · XHTTP · stream-up','pc-xhttp'],
-    'shadowsocks-ws':['Shadowsocks · WS','pc-shadowsocks']
+    'shadowsocks-ws':['Shadowsocks · WS','pc-shadowsocks'],
+    'telegram-webproxy':['Telegram Web Proxy','pc-webproxy']
   };
   const aliases={vless:'vless-ws',vmess:'vmess-ws',trojan:'trojan-ws',shadowsocks:'shadowsocks-ws'};
   const v=m[p]||m[aliases[p]]||[String(p||'Unknown protocol'),'pc-ws'];
@@ -2543,6 +2545,7 @@ function connectionDurationLabel(seconds){
 }
 function connectionProtocolFamily(value){
   const p=String(value||'').toLowerCase();
+  if(p.includes('telegram-webproxy')||p==='twp-ws')return 'telegram-webproxy';
   if(p.includes('shadowsocks'))return 'shadowsocks';
   if(p.includes('trojan'))return 'trojan';
   if(p.includes('vmess'))return 'vmess';
