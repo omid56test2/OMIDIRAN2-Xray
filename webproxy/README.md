@@ -104,11 +104,32 @@ and MTProxy children, leaving the panel and Xray process running.
 
 The shared state and `profiles.json` live under the persistent `DATA_DIR`.
 The profile file and signing key directory are created with restrictive
-permissions. Configure `WEBPROXY_ENABLED=1` and
-`WEBPROXY_PUBLIC_HOSTNAME=<your-public-panel-hostname>` in the deployment
-environment before enabling the Inbound. Keep the platform's HTTPS ingress on
-the single public `PORT` (default 8000), enable WebSocket upgrades, and do not
-expose any loopback service ports.
+permissions. The container enables the relay by default and detects the public
+hostname from the host's environment; users do not need to configure relay
+variables. Keep the platform's HTTPS ingress on the single public `PORT`
+(default 8000), enable WebSocket upgrades, and do not expose any loopback
+service ports.
+
+## Published Docker image
+
+After the unit tests, Docker build, and startup smoke test all pass on
+`local-preview/user-manager`, GitHub Actions publishes the same tested image
+to GitHub Container Registry:
+
+- Preview tag: `ghcr.io/omid56test2/omidiran2-xray:local-preview`
+- Immutable commit tag: `ghcr.io/omid56test2/omidiran2-xray:sha-<full-commit-sha>`
+
+Use the immutable commit tag for a reproducible deployment. The
+`local-preview` tag is updated on each successful workflow run for the preview
+branch. The image is built for `linux/amd64`, as required by the bundled
+official MTProxy backend.
+
+GitHub Container Registry initially creates newly published packages with
+private visibility. To let Altare pull the image without registry credentials,
+open the repository's **Packages** section, open `omidiran2-xray`, then use
+**Package settings → Change visibility → Public** once. If the package must
+remain private, configure Altare with a registry credential that has
+`read:packages` access instead.
 
 The relay can load multiple unique profile secrets. The stock MTProxy backend
 accepts repeated `-S` arguments, so those profiles currently share one private
