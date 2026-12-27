@@ -1,7 +1,8 @@
 # OMIDIRAN2-Xray image.
 # Python manages users and panel state; Xray handles the four existing
-# WebSocket inbounds. Telegram WEB proxy uses the official Go relay and the
-# stock official MTProxy backend as separate private processes.
+# WebSocket inbounds. Telegram WEB proxy supports both the legacy official Go
+# relay and the opt-in in-process FastAPI relay, each using a private official
+# MTProxy backend. Both modes are selected by WEBPROXY_NATIVE_RELAY.
 
 # Build the Telegram WEB relay from a pinned upstream revision. The relay is
 # pure Go, so it can be cross-compiled for the target Linux architecture.
