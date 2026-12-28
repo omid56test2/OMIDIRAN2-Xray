@@ -1762,7 +1762,7 @@ def vless_link_for_link(
 
     if family == "vmess":
         return generate_vmess_link(
-            client_uuid, host, remark=remark, relay_id=uid,
+            uid, host, remark=remark, relay_id=uid,
             port=link.get("port"),
             fingerprint=link.get("fingerprint"),
             alpn=link.get("alpn"),
