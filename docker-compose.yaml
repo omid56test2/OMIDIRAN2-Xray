@@ -1,0 +1,23 @@
+services:
+  omidiran:
+    image: ghcr.io/omid56test2/omidiran2-xray@sha256:617d9b5f82dcab7d5c47125618f09d220d1b7893b012307d7bbdd38348482d7d
+    restart: unless-stopped
+    init: true
+    expose:
+      - "8000"
+    environment:
+      TZ: Asia/Tehran
+      PORT: "8000"
+      DATA_DIR: /data
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:-}
+      ADMIN_USERNAME: omid
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      XRAY_ENABLED: "1"
+      WEBPROXY_ENABLED: "1"
+      WEBPROXY_NATIVE_RELAY: "0"
+      WEBPROXY_CARRIER_MODE: websocket
+    volumes:
+      - omidiran_data:/data
+
+volumes:
+  omidiran_data:
