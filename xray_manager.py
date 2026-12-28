@@ -38,7 +38,7 @@ class XrayManager:
         self._log_task: asyncio.Task | None = None
         self._sync_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
-        self._managed: dict[str, tuple[str, str]] = {}
+        self._managed: dict[str, tuple[str, str, str]] = {}
         self._inbounds: dict[str, dict[str, Any]] = {}
         self._targets: dict[str, dict[str, Any]] = {}
         self._links_ref: dict[str, dict[str, Any]] | None = None
@@ -179,7 +179,9 @@ class XrayManager:
     @staticmethod
     def _xray_user(uid: str, link: dict[str, Any], family: str) -> dict[str, Any]:
         email = XrayManager._email_for_user(uid, link)
-        client_uuid = str(link.get("client_uuid") or uid).strip()
+        # VMess requires a canonical UUID. Keep its immutable profile UUID;
+        # the editable Client ID applies to VLESS, not VMess.
+        client_uuid = str(uid).strip() if family == "vmess" else str(link.get("client_uuid") or uid).strip()
         if family == "trojan":
             return {
                 "password": str(link.get("password") or client_uuid),
@@ -196,6 +198,15 @@ class XrayManager:
                 "level": 0,
             }
         return {"id": client_uuid, "email": email, "level": 0}
+
+    @staticmethod
+    def _credential_signature(uid: str, link: dict[str, Any], family: str) -> str:
+        """Fingerprint the live Xray credential so edits trigger replacement."""
+        return json.dumps(
+            XrayManager._xray_user(uid, link, family),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
 
     def _build_inbound(
         self,
@@ -445,7 +456,7 @@ class XrayManager:
                 "api", "adu", f"--server={self.api_addr}", str(path)
             )
             logger.info("Xray user added: %s to %s %s", email, target["tag"], output[-120:])
-            self._managed[uid] = (inbound_id, email)
+            self._managed[uid] = (inbound_id, email, self._credential_signature(uid, link, family))
         finally:
             path.unlink(missing_ok=True)
 
@@ -453,7 +464,7 @@ class XrayManager:
         managed = self._managed.get(uid)
         if managed is None:
             return
-        inbound_id, email = managed
+        inbound_id, email = managed[0], managed[1]
         target = self._targets.get(inbound_id)
         if target is None:
             self._managed.pop(uid, None)
@@ -515,6 +526,7 @@ class XrayManager:
             uid: (
                 self._link_inbound_id(uid, link),
                 self._email_for_user(uid, link),
+                self._credential_signature(uid, link, protocol_parts(link.get("protocol"))[0]),
             )
             for uid, link in snapshot.items()
             if self._eligible(uid, link, inbound_snapshot)
@@ -562,7 +574,15 @@ class XrayManager:
                 and self._eligible(uid, link, self._inbounds)
                 and desired_inbound_id in self._inbounds
             )
-            if managed and (not desired or managed[0] != desired_inbound_id):
+            desired_signature = (
+                self._credential_signature(uid, link or {}, protocol_parts((link or {}).get("protocol"))[0])
+                if desired else None
+            )
+            if managed and (
+                not desired
+                or managed[0] != desired_inbound_id
+                or managed[2] != desired_signature
+            ):
                 await self._remove_user(uid)
             if desired and uid not in self._managed:
                 await self._add_user(uid, link or {}, desired_inbound_id)
@@ -605,6 +625,15 @@ class XrayManager:
                     await self._remove_user(uid)
                 except Exception:
                     logger.exception("Could not move Xray user %s between Inbounds", uid[:8])
+                    continue
+                managed = None
+            family = protocol_parts(link.get("protocol"))[0]
+            desired_signature = self._credential_signature(uid, link, family)
+            if managed is not None and managed[2] != desired_signature:
+                try:
+                    await self._remove_user(uid)
+                except Exception:
+                    logger.exception("Could not replace changed Xray credential for %s", uid[:8])
                     continue
                 managed = None
             if managed is None:
