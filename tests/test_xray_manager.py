@@ -95,6 +95,26 @@ class XrayManagerTests(unittest.TestCase):
                 for key, value in expected[family].items():
                     self.assertEqual(xray_user[key], value)
 
+    def test_vmess_uses_internal_profile_uuid_not_custom_client_id(self):
+        profile_id = "12345678-1234-4234-8234-123456789abc"
+        profile = user(
+            profile_id, "vmess-ws", "builtin-vmess-ws",
+            client_uuid="Telegram-ID-IRAN5090",
+        )
+        self.assertEqual(
+            self.manager._xray_user(profile_id, profile, "vmess")["id"],
+            profile_id,
+        )
+
+    def test_credential_signature_changes_when_client_id_changes(self):
+        profile_id = "12345678-1234-4234-8234-123456789abc"
+        before = user(profile_id, "vless-ws", "builtin-vless-ws", client_uuid="old-client-id")
+        after = dict(before, client_uuid="new-client-id")
+        self.assertNotEqual(
+            self.manager._credential_signature(profile_id, before, "vless"),
+            self.manager._credential_signature(profile_id, after, "vless"),
+        )
+
     def test_xray_config_keeps_custom_text_client_ids(self):
         custom_id = "Telegram-ID-IRAN5090"
         for family, protocol in {
