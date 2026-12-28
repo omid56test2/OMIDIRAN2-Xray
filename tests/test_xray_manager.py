@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 from inbound_registry import legacy_inbound_id
 from xray_manager import XrayManager
@@ -71,7 +72,7 @@ class XrayManagerTests(unittest.TestCase):
         client_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         expected = {
             "vless": {"id": client_uuid},
-            "vmess": {"id": client_uuid},
+            "vmess": {"id": "internal-profile-id"},
             "trojan": {"password": client_uuid},
             "shadowsocks": {"password": client_uuid},
         }
@@ -115,7 +116,16 @@ class XrayManagerTests(unittest.TestCase):
             self.manager._credential_signature(profile_id, after, "vless"),
         )
 
-    def test_xray_config_keeps_custom_text_client_ids(self):
+    def test_vmess_signature_ignores_editable_client_id(self):
+        profile_id = "12345678-1234-4234-8234-123456789abc"
+        before = user(profile_id, "vmess-ws", "builtin-vmess-ws", client_uuid="old-client-id")
+        after = dict(before, client_uuid="new-client-id")
+        self.assertEqual(
+            self.manager._credential_signature(profile_id, before, "vmess"),
+            self.manager._credential_signature(profile_id, after, "vmess"),
+        )
+
+    def test_xray_config_uses_protocol_specific_client_ids(self):
         custom_id = "Telegram-ID-IRAN5090"
         for family, protocol in {
             "vless": "vless-ws",
@@ -129,7 +139,8 @@ class XrayManagerTests(unittest.TestCase):
                     client_uuid=custom_id,
                 )
                 xray_user = self.manager._xray_user("profile-id", profile, family)
-                self.assertEqual(xray_user["id"], custom_id)
+                expected_id = "profile-id" if family == "vmess" else custom_id
+                self.assertEqual(xray_user["id"], expected_id)
 
     def test_xhttp_profiles_remain_on_the_existing_adapter(self):
         for protocol in (
@@ -259,6 +270,66 @@ class XrayManagerTests(unittest.TestCase):
             "11111111-1111-4111-8111-111111111111",
             links["11111111-1111-4111-8111-111111111111"],
         ), inbound_id)
+
+
+class XrayManagerReconcileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_changed_client_id_removes_old_runtime_user_and_adds_new_credentials(self):
+        manager = XrayManager()
+        inbound_id = "builtin-vless-ws"
+        profile_id = "profile-123"
+        inbound_record = inbound(inbound_id, "vless-ws")
+        old_link = user(
+            profile_id, "vless-ws", inbound_id, client_uuid="old-client-id"
+        )
+        new_link = dict(old_link, client_uuid="new-client-id")
+
+        manager._inbounds = {inbound_id: inbound_record}
+        manager._targets = {
+            inbound_id: {
+                "tag": "omid-vless-test",
+                "host": "127.0.0.1",
+                "port": 12001,
+                "path": "/test",
+                "protocol": "vless-ws",
+                "family": "vless",
+            }
+        }
+        manager._managed = {
+            profile_id: (
+                inbound_id,
+                manager._email_for_user(profile_id, old_link),
+                manager._credential_signature(profile_id, old_link, "vless"),
+            )
+        }
+        manager._snapshot = AsyncMock(return_value=(
+            {profile_id: dict(new_link)},
+            {inbound_id: dict(inbound_record)},
+        ))
+
+        async def remove_user(uid):
+            manager._managed.pop(uid, None)
+
+        async def add_user(uid, link, target_inbound_id):
+            manager._managed[uid] = (
+                target_inbound_id,
+                manager._email_for_user(uid, link),
+                manager._credential_signature(uid, link, "vless"),
+            )
+
+        manager._remove_user = AsyncMock(side_effect=remove_user)
+        manager._add_user = AsyncMock(side_effect=add_user)
+
+        await manager._sync_users_locked(
+            {profile_id: new_link},
+            {inbound_id: inbound_record},
+        )
+
+        manager._remove_user.assert_awaited_once_with(profile_id)
+        manager._add_user.assert_awaited_once_with(profile_id, new_link, inbound_id)
+        self.assertEqual(
+            manager._managed[profile_id][2],
+            manager._credential_signature(profile_id, new_link, "vless"),
+        )
 
 
 if __name__ == "__main__":
