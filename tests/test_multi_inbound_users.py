@@ -446,7 +446,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         vmess_profile = by_protocol["vmess-ws"]
         vmess_payload = vmess_profile["client_link"].split("://", 1)[1]
         vmess_data = json.loads(base64.b64decode(vmess_payload).decode("utf-8"))
-        self.assertEqual(vmess_data["id"], expected_uuid)
+        self.assertEqual(vmess_data["id"], vmess_profile["uuid"])
+        self.assertNotEqual(vmess_data["id"], expected_uuid)
         self.assertEqual(vmess_data["path"], "/vmess/" + vmess_profile["uuid"])
 
         trojan_profile = by_protocol["trojan-ws"]
@@ -504,7 +505,8 @@ class MultiInboundUsersApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(urlsplit(vless_profile["client_link"]).username, custom_id)
         vmess_payload = by_protocol["vmess-ws"]["client_link"].split("://", 1)[1]
         vmess_data = json.loads(base64.b64decode(vmess_payload).decode("utf-8"))
-        self.assertEqual(vmess_data["id"], custom_id)
+        self.assertEqual(vmess_data["id"], by_protocol["vmess-ws"]["uuid"])
+        self.assertNotEqual(vmess_data["id"], custom_id)
         self.assertEqual(main.XRAY_MANAGER, None)
 
         changed_id = "OMID-EDIT-5090"
